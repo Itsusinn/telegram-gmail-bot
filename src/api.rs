@@ -226,28 +226,4 @@ impl Api {
         }
         check("Gmail", &response)
     }
-
-    pub async fn telegram(&self, method: &str, data: Value) -> Result<()> {
-        let url = format!(
-            "https://api.telegram.org/bot{}/{method}",
-            setting(&self.env, "TELEGRAM_BOT_TOKEN")?
-        );
-        let mut res = request(
-            &url,
-            Method::Post,
-            None,
-            Some(("application/json", data.to_string())),
-        )
-        .await?;
-        check("Telegram", &res)?;
-        #[derive(Deserialize)]
-        struct Outcome {
-            ok: bool,
-        }
-        if res.json::<Outcome>().await?.ok {
-            Ok(())
-        } else {
-            Err(Error::RustError(format!("Telegram rejected {method}")))
-        }
-    }
 }

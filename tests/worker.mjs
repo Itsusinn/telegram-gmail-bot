@@ -8,6 +8,18 @@ import { Miniflare } from "miniflare";
 
 const root = fileURLToPath(new URL("../build/", import.meta.url));
 const encoded = (text) => Buffer.from(text).toString("base64url");
+const telegramUser = { id: 42, is_bot: false, first_name: "Owner" };
+const telegramBot = { id: 99, is_bot: true, first_name: "Gmail" };
+
+function telegramMessage(message_id, chat_id, text, from = telegramUser) {
+  return {
+    message_id,
+    date: 1795000000,
+    chat: { id: chat_id, type: "private" },
+    from,
+    text,
+  };
+}
 
 function message(id, labelIds = ["INBOX", "UNREAD"]) {
   return {
@@ -52,6 +64,7 @@ async function fixture(t) {
     expired: false,
     failMarkRead: false,
     failSend: false,
+    rejectTelegramSend: false,
   };
   const json = (value) => Response.json(value);
   const mf = new Miniflare({
@@ -81,11 +94,28 @@ async function fixture(t) {
         return json({ access_token: "access", expires_in: 3600 });
       }
       if (url.hostname === "api.telegram.org") {
-        telegram.push({
-          method: url.pathname.split("/").pop(),
-          ...(await req.json()),
-        });
-        return json({ ok: true, result: true });
+        assert.equal(req.method, "POST");
+        assert.match(req.headers.get("content-type"), /application\/json/);
+        const method = url.pathname.split("/").pop();
+        const data = await req.json();
+        telegram.push({ method, ...data });
+        if (method === "sendMessage" && scenario.rejectTelegramSend) {
+          scenario.rejectTelegramSend = false;
+          return Response.json(
+            { ok: false, error_code: 429, description: "Too Many Requests" },
+            { status: 429 },
+          );
+        }
+        const result =
+          method === "sendMessage" || method === "editMessageText"
+            ? telegramMessage(
+                data.message_id ?? telegram.length,
+                data.chat_id,
+                data.text,
+                telegramBot,
+              )
+            : true;
+        return json({ ok: true, result });
       }
       assert.equal(url.hostname, "gmail.googleapis.com");
       assert.equal(req.headers.get("Authorization"), "Bearer access");
@@ -182,14 +212,16 @@ async function fixture(t) {
   const text = (value, chat = 42, id = ++serial) =>
     post({
       update_id: id,
-      message: { message_id: id, chat: { id: chat }, text: value },
+      message: telegramMessage(id, chat, value),
     });
   const tap = (data) =>
     post({
       update_id: ++serial,
       callback_query: {
         id: String(serial),
-        message: { message_id: 100, chat: { id: 42 } },
+        from: telegramUser,
+        message: telegramMessage(100, 42, "Email actions", telegramBot),
+        chat_instance: "fixture-chat",
         data,
       },
     });
@@ -229,6 +261,11 @@ test("webhook authentication, chat restriction and Gmail search pagination", asy
   assert.deepEqual(
     f.telegram.map((x) => x.method),
     ["setChatMenuButton", "setMyCommands", "sendMessage"],
+  );
+  assert.deepEqual(f.telegram[0].menu_button, { type: "commands" });
+  assert.deepEqual(
+    f.telegram[1].commands.map((c) => c.command),
+    ["list5", "search", "cancel", "start"],
   );
   await f.text("/list5");
   assert.equal(f.queries.at(-1).maxResults, "5");
@@ -292,6 +329,31 @@ test("threaded replies, forwarding, labels, invite responses and deletion confir
   await f.tap("delete:a");
   await f.tap("confirm_delete:a");
   assert.deepEqual(f.messages.get("a").labelIds, ["TRASH"]);
+});
+
+test("Telegram text with an unmodeled formatting entity still reaches the command handler", async (t) => {
+  const f = await fixture(t);
+  await f.post({
+    update_id: 80,
+    message: {
+      ...telegramMessage(123, 42, "/list5"),
+      entities: [{ type: "expandable_blockquote", offset: 0, length: 6 }],
+    },
+  });
+  assert.equal(f.queries[0].maxResults, "5");
+});
+
+test("a rejected Telegram notification leaves Gmail unread until redelivery succeeds", async (t) => {
+  const f = await fixture(t);
+  await f.tick();
+  f.scenario.history = "12";
+  f.scenario.rejectTelegramSend = true;
+  await f.tick();
+  assert.equal(f.telegram.length, 1);
+  assert.ok(f.messages.get("a").labelIds.includes("UNREAD"));
+  await f.tick();
+  assert.deepEqual(f.telegram[1], f.telegram[0]);
+  assert.ok(!f.messages.get("a").labelIds.includes("UNREAD"));
 });
 
 test("legacy KV prompt and ambiguous Gmail send are safe to retry", async (t) => {
@@ -385,7 +447,10 @@ test("first empty poll checkpoints an imported KV cursor and its scan time", asy
   await kv.delete("gmail_history_id");
   f.scenario.expired = true;
   await f.tick();
-  assert.deepEqual(f.histories.map((q) => q.startHistoryId), ["10", "10"]);
+  assert.deepEqual(
+    f.histories.map((q) => q.startHistoryId),
+    ["10", "10"],
+  );
   assert.match(f.queries[0].q, /^in:inbox is:unread after:[1-9]\d*$/);
 });
 

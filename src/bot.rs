@@ -1,34 +1,18 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use turingram::{
+    methods::{AnswerCallbackQuery, EditMessageText, SendMessage},
+    types::{
+        InlineKeyboardButton, InlineKeyboardButtonKind, MessageKind, ReplyMarkup, Update,
+        UpdateKind,
+    },
+};
 use worker::{Date, Error, Result, Storage};
 
 use crate::{
     api::Api,
     mail::{Mail, address, clip, summarise},
 };
-
-#[derive(Deserialize)]
-pub struct Update {
-    pub update_id: i64,
-    pub message: Option<Message>,
-    pub callback_query: Option<Callback>,
-}
-#[derive(Deserialize)]
-pub struct Message {
-    message_id: i64,
-    chat: Chat,
-    text: Option<String>,
-}
-#[derive(Deserialize)]
-struct Chat {
-    id: i64,
-}
-#[derive(Deserialize)]
-pub struct Callback {
-    id: String,
-    message: Option<Message>,
-    data: Option<String>,
-}
 
 #[derive(Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "snake_case")]
@@ -57,10 +41,15 @@ struct Pages {
 const TEN_MINUTES: u64 = 600_000;
 const HELP: &str = "📬 Telegram Gmail Bot\n\n/list5 — latest five emails\n/search <query> — search Gmail\n/cancel — cancel the current action\n/help — show commands\n\nExamples:\n/search from:amazon\n/search subject:invoice\n/search is:unread\n/search has:attachment";
 
-fn button(text: &str, action: &str, id: &str) -> Value {
-    json!({"text":text, "callback_data":format!("{action}:{id}")})
+fn button(text: &str, action: &str, id: &str) -> InlineKeyboardButton {
+    InlineKeyboardButton {
+        text: text.to_owned(),
+        kind: InlineKeyboardButtonKind::CallbackData {
+            callback_data: format!("{action}:{id}"),
+        },
+    }
 }
-fn actions(mail: &Mail, calendar: bool) -> Value {
+fn actions(mail: &Mail, calendar: bool) -> ReplyMarkup {
     let id = &mail.id;
     let mut rows = vec![
         vec![
@@ -98,7 +87,9 @@ fn actions(mail: &Mail, calendar: bool) -> Value {
             button("❌ Decline", "cal_decline", id),
         ]);
     }
-    json!({"inline_keyboard":rows})
+    ReplyMarkup::InlineKeyboard {
+        inline_keyboard: rows,
+    }
 }
 
 fn heading(mail: &Mail) -> String {
@@ -124,22 +115,37 @@ pub struct Bot<'a> {
 impl Bot<'_> {
     async fn message(
         &self,
-        message_id: Option<i64>,
+        message_id: Option<u32>,
         text: &str,
-        keyboard: Option<Value>,
+        reply_markup: Option<ReplyMarkup>,
     ) -> Result<()> {
-        let mut body = json!({"chat_id":self.chat, "text":clip(text,4096)});
-        let method = match message_id {
-            Some(id) => {
-                body["message_id"] = json!(id);
-                "editMessageText"
+        let text = clip(text, 4096);
+        match message_id {
+            Some(message_id) => {
+                self.api
+                    .telegram(EditMessageText {
+                        chat_id: self.chat,
+                        message_id,
+                        text,
+                        parse_mode: None,
+                        entities: None,
+                        reply_markup,
+                    })
+                    .await
             }
-            None => "sendMessage",
-        };
-        if let Some(keyboard) = keyboard {
-            body["reply_markup"] = keyboard;
+            None => {
+                self.api
+                    .telegram(SendMessage {
+                        chat_id: self.chat,
+                        text,
+                        parse_mode: None,
+                        entities: None,
+                        reply_parameters: None,
+                        reply_markup,
+                    })
+                    .await
+            }
         }
-        self.api.telegram(method, body).await
     }
 
     pub async fn say(&self, text: &str) -> Result<()> {
@@ -188,25 +194,32 @@ impl Bot<'_> {
     }
 
     pub async fn handle(&self, update: Update) -> Result<()> {
-        if let Some(callback) = update.callback_query {
-            if let Some(message) = callback.message.filter(|m| m.chat.id == self.chat) {
-                self.api
-                    .telegram(
-                        "answerCallbackQuery",
-                        json!({"callback_query_id":callback.id}),
-                    )
-                    .await?;
-                self.callback(
-                    update.update_id,
-                    message.message_id,
-                    callback.data.as_deref().unwrap_or(""),
-                )
-                .await?;
+        let id = i64::from(update.id);
+        match update.kind {
+            UpdateKind::CallbackQuery(callback) => {
+                if let Some(message) = callback.message.filter(|m| m.chat.id == self.chat) {
+                    self.api
+                        .telegram(AnswerCallbackQuery {
+                            callback_query_id: callback.id,
+                            text: None,
+                            show_alert: false,
+                        })
+                        .await?;
+                    self.callback(id, message.id, callback.data.as_deref().unwrap_or(""))
+                        .await?;
+                }
             }
-        } else if let Some(message) = update.message.filter(|m| m.chat.id == self.chat)
-            && let Some(text) = message.text
-        {
-            self.command(update.update_id, text.trim()).await?;
+            UpdateKind::Message(message) if message.chat.id == self.chat => {
+                let text = match &message.kind {
+                    MessageKind::Text { text, .. } => Some(text.as_str()),
+                    // New Telegram formatting entities can put a text message in Other.
+                    MessageKind::Other(raw) => raw.get("text").and_then(Value::as_str),
+                };
+                if let Some(text) = text {
+                    self.command(id, text.trim()).await?;
+                }
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -215,19 +228,7 @@ impl Bot<'_> {
         let (cmd, arg) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
         match cmd {
             "/start" | "/help" => {
-                self.api
-                    .telegram(
-                        "setChatMenuButton",
-                        json!({"chat_id":self.chat,"menu_button":{"type":"commands"}}),
-                    )
-                    .await?;
-                let commands = [
-                    ("list5", "Show latest emails"),
-                    ("search", "Search Gmail"),
-                    ("cancel", "Cancel current action"),
-                    ("start", "Show help"),
-                ];
-                self.api.telegram("setMyCommands",json!({"commands":commands.map(|(a,b)|json!({"command":a,"description":b}))})).await?;
+                self.api.configure_menu(self.chat).await?;
                 self.say(HELP).await
             }
             "/cancel" => {
@@ -302,7 +303,7 @@ impl Bot<'_> {
         self.say(&notice).await
     }
 
-    async fn page(&self, mut pages: Pages, index: usize, control: Option<i64>) -> Result<()> {
+    async fn page(&self, mut pages: Pages, index: usize, control: Option<u32>) -> Result<()> {
         let listing = self
             .api
             .listing(&pages.query, pages.count, pages.tokens[index].as_deref())
@@ -340,14 +341,16 @@ impl Bot<'_> {
             return self.message(control, "📭 No emails found.", None).await;
         }
         if control.is_some() || !buttons.is_empty() {
-            let kb = json!({"inline_keyboard":[buttons]});
+            let kb = ReplyMarkup::InlineKeyboard {
+                inline_keyboard: vec![buttons],
+            };
             self.message(control, &format!("📄 Page {}", index + 1), Some(kb))
                 .await?;
         }
         Ok(())
     }
 
-    async fn page_callback(&self, param: &str, control: i64) -> Result<()> {
+    async fn page_callback(&self, param: &str, control: u32) -> Result<()> {
         let pages: Option<Pages> = self.storage.get("pages").await?;
         if let Some(pages) = pages
             && let Some((session, index)) = param.split_once(':')
@@ -362,7 +365,7 @@ impl Bot<'_> {
             .await
     }
 
-    async fn callback(&self, update: i64, control: i64, data: &str) -> Result<()> {
+    async fn callback(&self, update: i64, control: u32, data: &str) -> Result<()> {
         let Some((action, id)) = data.split_once(':') else {
             return Ok(());
         };
@@ -439,8 +442,14 @@ impl Bot<'_> {
                     timestamp: Date::now().as_millis(),
                 }))
                 .await?;
-                self.message(edit, &prompt, Some(json!({"inline_keyboard":[keys]})))
-                    .await
+                self.message(
+                    edit,
+                    &prompt,
+                    Some(ReplyMarkup::InlineKeyboard {
+                        inline_keyboard: vec![keys],
+                    }),
+                )
+                .await
             }
             "star" | "important" => {
                 let (label, on, off) = if action == "star" {

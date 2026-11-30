@@ -2,10 +2,12 @@ mod api;
 mod bot;
 mod mail;
 mod sync;
+mod telegram;
 
 use api::{Api, setting};
-use bot::{Bot, Update};
+use bot::Bot;
 use futures_util::lock::Mutex;
+use turingram::types::Update;
 use worker::*;
 
 fn mailbox(env: &Env) -> Result<durable::Stub> {
@@ -84,7 +86,7 @@ impl DurableObject for Mailbox {
                 let Ok(update) = req.json::<Update>().await else {
                     return Response::error("Invalid update", 400);
                 };
-                let id = update.update_id;
+                let id = i64::from(update.id);
                 if !bot.seen(id).await? {
                     if let Err(error) = bot.handle(update).await {
                         console_error!("Telegram update {id}: {error}");
