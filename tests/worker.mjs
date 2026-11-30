@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdir } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
@@ -65,6 +65,8 @@ async function fixture(t, chatId = "42") {
     failMarkRead: false,
     failSend: false,
     rejectTelegramSend: false,
+    avatarCount: 0,
+    rejectAvatarUpload: false,
   };
   const json = (value) => Response.json(value);
   const mf = new Miniflare({
@@ -79,6 +81,7 @@ async function fixture(t, chatId = "42") {
       TELEGRAM_BOT_TOKEN: "fake",
       ...(chatId && { TELEGRAM_CHAT_ID: chatId }),
       TELEGRAM_WEBHOOK_SECRET: "fixture",
+      TELEGRAM_WEBHOOK_URL: "https://mail.example.org/webhook",
       GMAIL_CLIENT_ID: "client",
       GMAIL_CLIENT_SECRET: "secret",
       GMAIL_REFRESH_TOKEN: "refresh",
@@ -95,10 +98,28 @@ async function fixture(t, chatId = "42") {
       }
       if (url.hostname === "api.telegram.org") {
         assert.equal(req.method, "POST");
-        assert.match(req.headers.get("content-type"), /application\/json/);
         const method = url.pathname.split("/").pop();
+        if (method === "setMyProfilePhoto") {
+          const form = await req.formData();
+          assert.deepEqual(JSON.parse(form.get("photo")), { type: "static", photo: "attach://avatar" });
+          const file = form.get("avatar");
+          assert.equal(file.type, "image/jpeg");
+          assert.deepEqual(Buffer.from(await file.arrayBuffer()), await readFile(new URL("../src/bot-avatar.jpg", import.meta.url)));
+          telegram.push({ method });
+          if (scenario.rejectAvatarUpload) {
+            return Response.json({ ok: false, error_code: 429 }, { status: 429 });
+          }
+          scenario.avatarCount++;
+          return json({ ok: true, result: true });
+        }
+        assert.match(req.headers.get("content-type"), /application\/json/);
         const data = await req.json();
         telegram.push({ method, ...data });
+        if (method === "getMe") return json({ ok: true, result: telegramBot });
+        if (method === "getUserProfilePhotos") {
+          assert.equal(data.user_id, telegramBot.id);
+          return json({ ok: true, result: { total_count: scenario.avatarCount } });
+        }
         if (method === "sendMessage" && scenario.rejectTelegramSend) {
           scenario.rejectTelegramSend = false;
           return Response.json(
@@ -265,7 +286,7 @@ test("webhook authentication, chat restriction and Gmail search pagination", asy
   assert.deepEqual(f.telegram[0].menu_button, { type: "commands" });
   assert.deepEqual(
     f.telegram[1].commands.map((c) => c.command),
-    ["list5", "search", "cancel", "start", "id"],
+    ["list5", "search", "cancel", "start", "id", "help"],
   );
   await f.text("/list5");
   assert.equal(f.queries.at(-1).maxResults, "5");
@@ -288,6 +309,46 @@ test("webhook authentication, chat restriction and Gmail search pagination", asy
   await f.text("/list5");
   await f.tap(next);
   assert.match(f.telegram.at(-1).text, /expired/);
+});
+
+test("setup authenticates before any changes and can recover without duplicating the avatar", async (t) => {
+  const f = await fixture(t, null);
+  const setup = (method, token) => f.mf.dispatchFetch("https://test.invalid/setup", {
+    method, headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  assert.equal((await setup("GET", "fixture")).status, 405);
+  assert.equal((await setup("POST")).status, 403);
+  assert.equal((await setup("POST", "wrong")).status, 403);
+  assert.deepEqual(f.telegram, []);
+
+  f.scenario.rejectAvatarUpload = true;
+  const partial = await setup("POST", "fixture");
+  assert.equal(partial.status, 502);
+  const failure = await partial.json();
+  assert.equal(failure.ok, false);
+  assert.equal(failure.webhook, "configured");
+  assert.equal(failure.commands, "configured");
+  assert.match(failure.avatar, /429/);
+  assert.deepEqual(f.telegram.find(x => x.method === "setWebhook"), {
+    method: "setWebhook", url: "https://mail.example.org/webhook", secret_token: "fixture",
+    allowed_updates: ["message", "callback_query"],
+  });
+  assert.deepEqual(f.telegram.find(x => x.method === "setChatMenuButton"), {
+    method: "setChatMenuButton", menu_button: { type: "commands" },
+  });
+  assert.ok(f.telegram.find(x => x.method === "setMyCommands").commands.some(c => c.command === "id"));
+
+  f.scenario.rejectAvatarUpload = false;
+  const responses = await Promise.all([setup("POST", "fixture"), setup("POST", "fixture")]);
+  const avatars = [];
+  for (const response of responses) {
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.equal(result.ok, true);
+    avatars.push(result.avatar);
+  }
+  assert.deepEqual(avatars.sort(), ["already_set", "uploaded"]);
+  assert.equal(f.scenario.avatarCount, 1);
 });
 
 test("private /id works before binding, without exposing mailbox commands", async (t) => {

@@ -128,7 +128,7 @@ impl Bot<'_> {
                         entities: None,
                         reply_markup,
                     })
-                    .await
+                    .await?;
             }
             None => {
                 self.api
@@ -140,9 +140,10 @@ impl Bot<'_> {
                         reply_parameters: None,
                         reply_markup,
                     })
-                    .await
+                    .await?;
             }
         }
+        Ok(())
     }
 
     pub async fn say(&self, text: &str) -> Result<()> {
@@ -220,7 +221,7 @@ impl Bot<'_> {
         let (cmd, arg) = text.split_once(char::is_whitespace).unwrap_or((text, ""));
         match cmd {
             "/start" | "/help" => {
-                self.api.configure_menu(self.chat).await?;
+                self.api.configure_menu(Some(self.chat)).await?;
                 self.say(HELP).await
             }
             "/cancel" => {

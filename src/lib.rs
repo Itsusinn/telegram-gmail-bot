@@ -1,6 +1,7 @@
 mod api;
 mod bot;
 mod mail;
+mod setup;
 mod sync;
 mod telegram;
 
@@ -18,6 +19,24 @@ fn mailbox(env: &Env, chat: &str) -> Result<durable::Stub> {
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     match (req.path().as_str(), req.method()) {
         ("/health", _) => Response::ok("ok"),
+        ("/setup", Method::Post) => {
+            let secret = setting(&env, "TELEGRAM_WEBHOOK_SECRET")?;
+            let auth = req.headers().get("Authorization")?;
+            if auth.as_deref().and_then(|s| s.strip_prefix("Bearer ")) != Some(secret.as_str()) {
+                return Response::error("Forbidden", 403);
+            }
+            mailbox(&env, "telegram-setup")?
+                .fetch_with_request(Request::new(
+                    "https://mailbox.internal/setup",
+                    Method::Post,
+                )?)
+                .await
+        }
+        ("/setup", _) => {
+            let mut response = Response::error("Use POST", 405)?;
+            response.headers_mut().set("Allow", "POST")?;
+            Ok(response)
+        }
         ("/webhook", Method::Post) => {
             let secret = setting(&env, "TELEGRAM_WEBHOOK_SECRET")?;
             if req
@@ -89,6 +108,9 @@ impl DurableObject for Mailbox {
 
     async fn fetch(&self, mut req: Request) -> Result<Response> {
         let _lock = self.gate.lock().await;
+        if req.path() == "/setup" && req.method() == Method::Post {
+            return self.api.setup().await;
+        }
         let chat = setting(self.api.env(), "TELEGRAM_CHAT_ID")?
             .parse::<i64>()
             .map_err(|_| Error::RustError("Invalid TELEGRAM_CHAT_ID".into()))?;

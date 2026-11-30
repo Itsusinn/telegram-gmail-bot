@@ -137,13 +137,14 @@ Run `npm test` after installing the build tools to exercise the compiled Worker 
    ```
 
 6. **Deploy**
+   Set `TELEGRAM_WEBHOOK_URL` in `wrangler.toml` to your Worker's public HTTPS address ending in `/webhook`.
    ```bash
    npx wrangler deploy
    ```
 
-7. **Set Telegram webhook** (replace `{TOKEN}` with your bot token, `{WORKER_HOST}` with the hostname, and `{TELEGRAM_WEBHOOK_SECRET}` with the same random secret configured above)
+7. **Set up Telegram** with the webhook secret stored in Wrangler. This registers the webhook and command menu, and sets the bot avatar if it has none.
    ```bash
-   curl -X POST "https://api.telegram.org/bot{TOKEN}/setWebhook" -d "url=https://{WORKER_HOST}/webhook" -d "secret_token={TELEGRAM_WEBHOOK_SECRET}"
+   curl --fail-with-body -X POST "https://{WORKER_HOST}/setup" -H "Authorization: Bearer ${TELEGRAM_WEBHOOK_SECRET}"
    ```
 
 ### Troubleshooting
@@ -151,7 +152,7 @@ Run `npm test` after installing the build tools to exercise the compiled Worker 
 | Issue | Fix |
 |-------|-----|
 | Bot doesn't respond | Check webhook: `curl https://api.telegram.org/bot{TOKEN}/getWebhookInfo` |
-| "Webhook already set" | Remove old: `curl https://api.telegram.org/bot{TOKEN}/deleteWebhook` |
+| Webhook URL changed | Update `TELEGRAM_WEBHOOK_URL`, deploy and call `POST /setup` again. |
 | Cron not firing | Run `wrangler tail` for logs, verify cron in `wrangler.toml` |
 | Gmail auth errors | Re-generate refresh token via OAuth Playground |
 | KV errors | Verify KV namespace ID matches in `wrangler.toml` |
@@ -305,13 +306,14 @@ MIT
    ```
 
 6. **استقرار**
+   مقدار `TELEGRAM_WEBHOOK_URL` را در `wrangler.toml` به نشانی عمومی HTTPS ورکر با مسیر `/webhook` تنظیم کنید.
    ```bash
    npx wrangler deploy
    ```
 
-7. **تنظیم وب‌هوک تلگرام** (جایگزین `{TOKEN}` ، `{WORKER_HOST}` و `{TELEGRAM_WEBHOOK_SECRET}` شوید)
+7. **راه‌اندازی تلگرام** با رمز وب‌هوک ذخیره‌شده در Wrangler. این درخواست وب‌هوک و منوی دستورها را ثبت می‌کند و اگر ربات عکس ندارد، نشان پروژه را برای آن می‌گذارد.
    ```bash
-   curl -X POST "https://api.telegram.org/bot{TOKEN}/setWebhook" -d "url=https://{WORKER_HOST}/webhook" -d "secret_token={TELEGRAM_WEBHOOK_SECRET}"
+   curl --fail-with-body -X POST "https://{WORKER_HOST}/setup" -H "Authorization: Bearer ${TELEGRAM_WEBHOOK_SECRET}"
    ```
 
 ### عیب‌یابی
@@ -319,7 +321,7 @@ MIT
 | مشکل | راه‌حل |
 |------|--------|
 | ربات پاسخ نمی‌دهد | وب‌هوک را بررسی کنید: `curl https://api.telegram.org/bot{TOKEN}/getWebhookInfo` |
-| "Webhook already set" | وب‌هوک قدیمی را حذف کنید: `curl https://api.telegram.org/bot{TOKEN}/deleteWebhook` |
+| نشانی وب‌هوک تغییر کرده است | `TELEGRAM_WEBHOOK_URL` را به‌روزرسانی کنید، ورکر را مستقر کنید و دوباره `POST /setup` را فراخوانی کنید. |
 | Cron اجرا نمی‌شود | `wrangler tail` را برای لاگ‌ها اجرا کنید، cron را در `wrangler.toml` بررسی کنید |
 | خطاهای احراز هویت Gmail | توکن رفرش را دوباره از OAuth Playground بسازید |
 | خطاهای KV | مطمئن شوید شناسه فضای KV در `wrangler.toml` درست است |

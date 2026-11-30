@@ -110,16 +110,17 @@ npx wrangler deploy
 
 This deploys to: `https://telegram-gmail-bot.<your-subdomain>.workers.dev`
 
-## 8. Register Telegram Webhook
+## 8. Set up Telegram
 
-Set the bot token, the Worker hostname and the same webhook secret you stored in Wrangler.
+Before deploying, set `TELEGRAM_WEBHOOK_URL` in the `[vars]` section of `wrangler.toml` to the public HTTPS URL of your Worker's `/webhook` endpoint. After deployment, call `POST /setup` using the secret stored in `TELEGRAM_WEBHOOK_SECRET`. You can do this before configuring Gmail or binding a private chat.
 
 ```bash
-curl -X POST "https://api.telegram.org/bot{TOKEN}/setWebhook" -d "url=https://{WORKER_HOST}/webhook" -d "secret_token={TELEGRAM_WEBHOOK_SECRET}"
+curl --fail-with-body -X POST "https://{WORKER_HOST}/setup" \
+  -H "Authorization: Bearer ${TELEGRAM_WEBHOOK_SECRET}"
 ```
 
 
-You should see: `{"ok":true,"result":true,"description":"Webhook was set"}`
+The Worker registers the webhook, publishes the slash commands and default menu button, and uploads the project logo if the bot has no profile photo. It keeps pending Telegram updates. The JSON response reports each step. If a Telegram request fails, the endpoint returns HTTP 502 and you can retry. An existing avatar is reported as `already_set`.
 
 When upgrading from TypeScript, set `TELEGRAM_WEBHOOK_SECRET` and register the webhook again. Existing Gmail OAuth secrets and the Telegram bot token can be reused.
 
@@ -137,7 +138,7 @@ The first scheduled run on a fresh deployment records a baseline. The Worker che
 | Issue | Fix |
 |-------|-----|
 | Bot doesn't respond | Check webhook is set: `curl https://api.telegram.org/bot{TOKEN}/getWebhookInfo` |
-| "Webhook already set" | Remove old webhook first: `curl https://api.telegram.org/bot{TOKEN}/deleteWebhook` |
+| Webhook URL changed | Update `TELEGRAM_WEBHOOK_URL`, deploy and call `POST /setup` again. |
 | Cron not firing | Check `wrangler tail` for logs, verify cron schedule in wrangler.toml |
 | Gmail auth errors | Re-generate refresh token via OAuth Playground |
 | KV errors | Verify KV namespace ID matches in wrangler.toml |

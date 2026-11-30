@@ -31,3 +31,4 @@ id = "4965136df5a64d39b02b12cac89455ac"
 # Environment variables (non-secret)
 [vars]
 ENVIRONMENT = "production"
+TELEGRAM_WEBHOOK_URL = "https://gmailbot.ihsin.dev/webhook"

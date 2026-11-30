@@ -702,6 +702,7 @@ dependencies = [
  "serde_json",
  "turingram",
  "url",
+ "web-sys",
  "worker",
 ]
 

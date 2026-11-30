@@ -24,7 +24,8 @@ enum MenuButton {
 
 #[derive(Serialize)]
 struct SetChatMenuButton {
-    chat_id: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    chat_id: Option<i64>,
     menu_button: MenuButton,
 }
 
@@ -50,10 +51,10 @@ impl Method for SetMyCommands<'_> {
 }
 
 impl Api {
-    pub async fn telegram<M: Method + Send>(&self, method: M) -> Result<()> {
+    pub async fn telegram<M: Method + Send>(&self, method: M) -> Result<M::Response> {
         let token = setting(self.env(), "TELEGRAM_BOT_TOKEN")?;
         let client = Client::new(Executor::new(), token.trim());
-        client.execute(method).await.map(|_| ()).map_err(|err| {
+        client.execute(method).await.map_err(|err| {
             // Transport errors may include the request URL, which contains the bot token.
             let message = match err {
                 ClientError::Api { error_code, .. } => {
@@ -67,7 +68,7 @@ impl Api {
         })
     }
 
-    pub async fn configure_menu(&self, chat_id: i64) -> Result<()> {
+    pub async fn configure_menu(&self, chat_id: Option<i64>) -> Result<()> {
         self.telegram(SetChatMenuButton {
             chat_id,
             menu_button: MenuButton::Commands,
@@ -79,6 +80,7 @@ impl Api {
             ("cancel", "Cancel current action"),
             ("start", "Show help"),
             ("id", "Show your private chat ID"),
+            ("help", "Show available commands"),
         ]
         .map(|(command, description)| BotCommand {
             command,
@@ -87,6 +89,7 @@ impl Api {
         self.telegram(SetMyCommands {
             commands: &commands,
         })
-        .await
+        .await?;
+        Ok(())
     }
 }
