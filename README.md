@@ -1,6 +1,6 @@
 # Telegram Gmail Bot — Cloudflare Workers
 
-A Telegram bot that lets you manage your Gmail directly from Telegram. Built on Cloudflare Workers with KV storage.
+A Telegram bot that lets you manage your Gmail directly from Telegram. Written in Rust and compiled to WebAssembly for Cloudflare Workers.
 
 [English](#english) | [فارسی](#فارسی)
 
@@ -14,7 +14,7 @@ A Telegram bot that lets you manage your Gmail directly from Telegram. Built on 
 - List your latest emails with inline action buttons
 - Search emails using Gmail search syntax
 - Reply, forward, star, mark important, or delete emails
-- Accept/decline calendar invitations
+- Send an acceptance or decline email for calendar invitations
 - Automatic notifications for new unread emails (every 2 minutes)
 - Paginated email listing
 
@@ -58,13 +58,13 @@ A Telegram bot that lets you manage your Gmail directly from Telegram. Built on 
 1. Go to [Google Cloud Console](https://console.cloud.google.com/)
 2. Create a new project (e.g. `telegram-gmail-bot`)
 3. Go to **APIs & Services → Library**
-4. Enable **Gmail API** and **Google Calendar API**
+4. Enable **Gmail API**
 5. Go to **APIs & Services → Credentials**
 6. Click **Create Credentials** → **OAuth client ID**
 7. If prompted, configure the **OAuth consent screen** first:
    - Choose **External**
    - Fill in app name and your email
-   - Add scopes: `gmail.modify`, `gmail.readonly`, `gmail.send`, `calendar`
+   - Add scopes: `gmail.modify`
    - Add your Google account as a test user
 8. Create the OAuth client:
    - Application type: **Web application**
@@ -80,9 +80,6 @@ A Telegram bot that lets you manage your Gmail directly from Telegram. Built on 
 4. Enter your **Client ID** and **Client Secret**
 5. Select these scopes:
    - `https://www.googleapis.com/auth/gmail.modify`
-   - `https://www.googleapis.com/auth/gmail.readonly`
-   - `https://www.googleapis.com/auth/gmail.send`
-   - `https://www.googleapis.com/auth/calendar`
 6. Click **Authorize APIs**
 7. Sign in with your Google account and grant permission
 8. Click **Exchange authorization code for tokens**
@@ -92,31 +89,36 @@ A Telegram bot that lets you manage your Gmail directly from Telegram. Built on 
 
 ### Deployment
 
+The Worker uses one SQLite-backed Durable Object per configured chat. The first poll imports the existing `gmail_history_id` from `EMAIL_BOT_KV` or starts at the current Gmail history ID. Pending reply, forward and delete prompts retain their ten-minute lifetime. Run `/list5` or `/search` to refresh pagination after upgrading.
+
+Run `npm test` after installing the build tools to exercise the compiled Worker locally. See [SETUP.md](SETUP.md) for the webhook secret and upgrade steps.
+
 #### Prerequisites
 
-- Node.js installed
+- Node.js 22.13+ and a current stable Rust toolchain
 - A Cloudflare account
 
 #### Steps
 
 1. **Install Wrangler CLI**
    ```bash
-   npm install -g wrangler
+   npm ci
    ```
 
 2. **Login to Cloudflare**
    ```bash
-   wrangler login
+   npx wrangler login
    ```
 
-3. **Install dependencies**
+3. **Install Rust build tools**
    ```bash
-   npm install
+   rustup target add wasm32-unknown-unknown
+   cargo install worker-build --version 0.8.1 --locked
    ```
 
 4. **Create KV namespace**
    ```bash
-   wrangler kv namespace create EMAIL_BOT_KV
+   npx wrangler kv namespace create EMAIL_BOT_KV
    ```
    Copy the `id` from the output and paste it into `wrangler.toml`:
    ```toml
@@ -127,21 +129,22 @@ A Telegram bot that lets you manage your Gmail directly from Telegram. Built on 
 
 5. **Set secrets**
    ```bash
-   wrangler secret put TELEGRAM_BOT_TOKEN
-   wrangler secret put TELEGRAM_CHAT_ID
-   wrangler secret put GMAIL_CLIENT_ID
-   wrangler secret put GMAIL_CLIENT_SECRET
-   wrangler secret put GMAIL_REFRESH_TOKEN
+   npx wrangler secret put TELEGRAM_BOT_TOKEN
+   npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
+   npx wrangler secret put TELEGRAM_CHAT_ID
+   npx wrangler secret put GMAIL_CLIENT_ID
+   npx wrangler secret put GMAIL_CLIENT_SECRET
+   npx wrangler secret put GMAIL_REFRESH_TOKEN
    ```
 
 6. **Deploy**
    ```bash
-   wrangler deploy
+   npx wrangler deploy
    ```
 
-7. **Set Telegram webhook** (replace `{TOKEN}` and `{WORKER_URL}`)
+7. **Set Telegram webhook** (replace `{TOKEN}` with your bot token, `{WORKER_HOST}` with the hostname, and `{TELEGRAM_WEBHOOK_SECRET}` with the same random secret configured above)
    ```bash
-   curl "https://api.telegram.org/bot{TOKEN}/setWebhook?url=https://{WORKER_URL}/webhook"
+   curl -X POST "https://api.telegram.org/bot{TOKEN}/setWebhook" -d "url=https://{WORKER_HOST}/webhook" -d "secret_token={TELEGRAM_WEBHOOK_SECRET}"
    ```
 
 ### Troubleshooting
@@ -161,7 +164,7 @@ Telegram → Cloudflare Worker (/webhook)
                 ├── Parse update
                 ├── Route to handler
                 ├── Call Gmail API (OAuth2 refresh)
-                ├── Update KV state
+                ├── Update mailbox Durable Object state
                 └── Reply to Telegram
 
 Cron (*/2 * * * *) → Cloudflare Worker (scheduled)
@@ -228,13 +231,13 @@ MIT
 1. به [کنسول Google Cloud](https://console.cloud.google.com/) بروید
 2. یک پروژه جدید بسازید (مثلاً `telegram-gmail-bot`)
 3. به **APIs & Services → Library** بروید
-4. **Gmail API** و **Google Calendar API** را فعال کنید
+4. **Gmail API** را فعال کنید
 5. به **APIs & Services → Credentials** بروید
 6. **Create Credentials** → **OAuth client ID** را بزنید
 7. اگر خواسته شد، ابتدا **OAuth consent screen** را تنظیم کنید:
    - **External** را انتخاب کنید
    - نام اپلیکیشن و ایمیل خود را وارد کنید
-   - اسکوپ‌ها را اضافه کنید: `gmail.modify`، `gmail.readonly`، `gmail.send`، `calendar`
+   - اسکوپ‌ها را اضافه کنید: `gmail.modify`
    - حساب Google خود را به عنوان کاربر تست اضافه کنید
 8. کلاینت OAuth را بسازید:
    - نوع اپلیکیشن: **Web application**
@@ -250,9 +253,6 @@ MIT
 4. **Client ID** و **Client Secret** خود را وارد کنید
 5. این اسکوپ‌ها را انتخاب کنید:
    - `https://www.googleapis.com/auth/gmail.modify`
-   - `https://www.googleapis.com/auth/gmail.readonly`
-   - `https://www.googleapis.com/auth/gmail.send`
-   - `https://www.googleapis.com/auth/calendar`
 6. **Authorize APIs** را بزنید
 7. با حساب Google خود وارد شوید و اجازه دهید
 8. **Exchange authorization code for tokens** را بزنید
@@ -264,29 +264,30 @@ MIT
 
 #### پیش‌نیازها
 
-- Node.js نصب شده باشد
+- Node.js 22.13+ و نسخهٔ پایدار Rust نصب شده باشند
 - یک حساب Cloudflare داشته باشید
 
 #### مراحل
 
 1. **نصب Wrangler CLI**
    ```bash
-   npm install -g wrangler
+   npm ci
    ```
 
 2. **ورود به Cloudflare**
    ```bash
-   wrangler login
+   npx wrangler login
    ```
 
-3. **نصب وابستگی‌ها**
+3. **نصب ابزارهای ساخت Rust**
    ```bash
-   npm install
+   rustup target add wasm32-unknown-unknown
+   cargo install worker-build --version 0.8.1 --locked
    ```
 
 4. **ساخت فضای KV**
    ```bash
-   wrangler kv namespace create EMAIL_BOT_KV
+   npx wrangler kv namespace create EMAIL_BOT_KV
    ```
    `id` خروجی را کپی کنید و در `wrangler.toml` قرار دهید:
    ```toml
@@ -297,21 +298,22 @@ MIT
 
 5. **تنظیم رازها (secrets)**
    ```bash
-   wrangler secret put TELEGRAM_BOT_TOKEN
-   wrangler secret put TELEGRAM_CHAT_ID
-   wrangler secret put GMAIL_CLIENT_ID
-   wrangler secret put GMAIL_CLIENT_SECRET
-   wrangler secret put GMAIL_REFRESH_TOKEN
+   npx wrangler secret put TELEGRAM_BOT_TOKEN
+   npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
+   npx wrangler secret put TELEGRAM_CHAT_ID
+   npx wrangler secret put GMAIL_CLIENT_ID
+   npx wrangler secret put GMAIL_CLIENT_SECRET
+   npx wrangler secret put GMAIL_REFRESH_TOKEN
    ```
 
 6. **استقرار**
    ```bash
-   wrangler deploy
+   npx wrangler deploy
    ```
 
-7. **تنظیم وب‌هوک تلگرام** (جایگزین `{TOKEN}` و `{WORKER_URL}` شوید)
+7. **تنظیم وب‌هوک تلگرام** (جایگزین `{TOKEN}` ، `{WORKER_HOST}` و `{TELEGRAM_WEBHOOK_SECRET}` شوید)
    ```bash
-   curl "https://api.telegram.org/bot{TOKEN}/setWebhook?url=https://{WORKER_URL}/webhook"
+   curl -X POST "https://api.telegram.org/bot{TOKEN}/setWebhook" -d "url=https://{WORKER_HOST}/webhook" -d "secret_token={TELEGRAM_WEBHOOK_SECRET}"
    ```
 
 ### عیب‌یابی
@@ -331,7 +333,7 @@ MIT
                 ├── تحلیل آپدیت
                 ├── مسیریابی به هندلر
                 ├── فراخوانی Gmail API (احراز هویت OAuth2)
-                ├── به‌روزرسانی وضعیت KV
+                ├── به‌روزرسانی وضعیت Durable Object
                 └── پاسخ به تلگرام
 
 Cron (*/2 * * * *) → Cloudflare Worker (scheduled)

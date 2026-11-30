@@ -5,11 +5,12 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "tail": "wrangler tail"
+    "tail": "wrangler tail",
+    "build": "worker-build --release",
+    "test": "npm run build && node --test tests/worker.mjs"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^4.20241218.0",
-    "typescript": "^5.7.0",
-    "wrangler": "^3.100.0"
+    "miniflare": "4.20260424.0",
+    "wrangler": "4.85.0"
   }
 }

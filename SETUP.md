@@ -13,13 +13,13 @@
 1. Go to [Google Cloud Console](https://console.cloud.google.com/)
 2. Create a new project (e.g. `telegram-gmail-bot`)
 3. Go to **APIs & Services → Library**
-4. Enable **Gmail API** and **Google Calendar API**
+4. Enable **Gmail API**
 5. Go to **APIs & Services → Credentials**
 6. Click **Create Credentials** → **OAuth client ID**
 7. If prompted, configure the **OAuth consent screen** first:
    - Choose **External**
    - Fill in app name and your email
-   - Add scopes: `gmail.modify`, `gmail.readonly`, `gmail.send`, `calendar`
+   - Add scopes: `gmail.modify`
    - Add your Google account as a test user
 8. Create the OAuth client:
    - Application type: **Web application**
@@ -35,9 +35,6 @@
 4. Enter your **Client ID** and **Client Secret**
 5. In the left panel, find and select these scopes:
    - `https://www.googleapis.com/auth/gmail.modify`
-   - `https://www.googleapis.com/auth/gmail.readonly`
-   - `https://www.googleapis.com/auth/gmail.send`
-   - `https://www.googleapis.com/auth/calendar`
 6. Click **Authorize APIs**
 7. Sign in with your Google account and grant permission
 8. Click **Exchange authorization code for tokens**
@@ -48,18 +45,22 @@
 ## 4. Install Wrangler CLI and Login
 
 ```bash
-# Install wrangler globally
-npm install -g wrangler
+# Install dependencies and the Rust/Wasm build tools from the repository root
+npm ci
+rustup target add wasm32-unknown-unknown
+cargo install worker-build --version 0.8.1 --locked
 
 # Login to Cloudflare
-wrangler login
+npx wrangler login
 ```
 
 ## 5. Create KV Namespace
 
+For an upgrade, keep the existing namespace binding. On a new account, create your own namespace and replace the ID in `wrangler.toml`. Wrangler creates the `Mailbox` Durable Object through the included migration.
+
 ```bash
 # Create the KV namespace
-wrangler kv namespace create EMAIL_BOT_KV
+npx wrangler kv namespace create EMAIL_BOT_KV
 ```
 
 This outputs something like:
@@ -77,19 +78,23 @@ id = "abc123..."
 ## 6. Set All Secrets via Wrangler
 
 ```bash
-wrangler secret put TELEGRAM_BOT_TOKEN
+npx wrangler secret put TELEGRAM_BOT_TOKEN
 # Paste your bot token from BotFather
 
-wrangler secret put TELEGRAM_CHAT_ID
+npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
+# Choose a random token of 1–256 characters from A-Z, a-z, 0-9, _ and -.
+# Use the same value when registering the Telegram webhook.
+
+npx wrangler secret put TELEGRAM_CHAT_ID
 # Paste your Telegram chat ID (get it from @userinfobot)
 
-wrangler secret put GMAIL_CLIENT_ID
+npx wrangler secret put GMAIL_CLIENT_ID
 # Paste your Google OAuth client ID
 
-wrangler secret put GMAIL_CLIENT_SECRET
+npx wrangler secret put GMAIL_CLIENT_SECRET
 # Paste your Google OAuth client secret
 
-wrangler secret put GMAIL_REFRESH_TOKEN
+npx wrangler secret put GMAIL_REFRESH_TOKEN
 # Paste your Gmail refresh token
 ```
 
@@ -102,25 +107,25 @@ wrangler secret put GMAIL_REFRESH_TOKEN
 ## 7. Deploy the Worker
 
 ```bash
-wrangler deploy
+npx wrangler deploy
 ```
 
 This deploys to: `https://telegram-gmail-bot.<your-subdomain>.workers.dev`
 
 ## 8. Register Telegram Webhook
 
-Replace `{TOKEN}` with your bot token and `{WORKER_URL}` with your worker URL:
+Set the bot token, the Worker hostname and the same webhook secret you stored in Wrangler.
 
 ```bash
-curl "https://api.telegram.org/bot{TOKEN}/setWebhook?url=https://{WORKER_URL}/webhook"
+curl -X POST "https://api.telegram.org/bot{TOKEN}/setWebhook" -d "url=https://{WORKER_HOST}/webhook" -d "secret_token={TELEGRAM_WEBHOOK_SECRET}"
 ```
 
-For example:
-```bash
-curl "https://api.telegram.org/bot123456:ABC-DEF/setWebhook?url=https://telegram-gmail-bot.your-subdomain.workers.dev/webhook"
-```
 
 You should see: `{"ok":true,"result":true,"description":"Webhook was set"}`
+
+When upgrading from TypeScript, set `TELEGRAM_WEBHOOK_SECRET` and register the webhook again. Existing Gmail OAuth secrets and the Telegram bot token can be reused.
+
+The first scheduled run on a fresh deployment records a baseline. The Worker checks Gmail every two minutes. An empty poll with an unchanged history cursor makes no SQLite writes. If Gmail expires a history cursor, the Worker checks unread inbox mail since the scan that produced its last saved checkpoint. For a legacy cursor with no recorded timestamp, it starts a fresh baseline to preserve older unread mail.
 
 ## 9. Test the Bot
 
@@ -146,12 +151,12 @@ Telegram → Cloudflare Worker (/webhook)
                 ├── Parse update
                 ├── Route to handler
                 ├── Call Gmail API (OAuth2 refresh)
-                ├── Update KV state
+                ├── Update mailbox Durable Object state
                 └── Reply to Telegram
 
-Cron (*/1 * * * *) → Cloudflare Worker (scheduled)
+Cron (*/2 * * * *) → Cloudflare Worker (scheduled)
                 ├── Fetch unread from Gmail
-                ├── Compare with last_email_id in KV
+                ├── Resume the stored Gmail history cursor
                 ├── Send new emails to Telegram
                 └── Mark as read
 ```

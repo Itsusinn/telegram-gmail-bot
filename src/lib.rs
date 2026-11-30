@@ -1,0 +1,103 @@
+mod api;
+mod bot;
+mod mail;
+mod sync;
+
+use api::{Api, setting};
+use bot::{Bot, Update};
+use futures_util::lock::Mutex;
+use worker::*;
+
+fn mailbox(env: &Env) -> Result<durable::Stub> {
+    env.durable_object("MAILBOX")?
+        .get_by_name(&setting(env, "TELEGRAM_CHAT_ID")?)
+}
+
+#[event(fetch)]
+async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
+    match (req.path().as_str(), req.method()) {
+        ("/health", _) => Response::ok("ok"),
+        ("/webhook", Method::Post) => {
+            let secret = setting(&env, "TELEGRAM_WEBHOOK_SECRET")?;
+            if req
+                .headers()
+                .get("X-Telegram-Bot-Api-Secret-Token")?
+                .as_deref()
+                != Some(secret.as_str())
+            {
+                return Response::error("Forbidden", 403);
+            }
+            mailbox(&env)?.fetch_with_request(req).await
+        }
+        _ => Response::error("Not found", 404),
+    }
+}
+
+#[event(scheduled)]
+async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
+    let result = async {
+        let response = mailbox(&env)?
+            .fetch_with_str("https://mailbox.internal/poll")
+            .await?;
+        if response.status_code() != 200 {
+            return Err(Error::RustError("Mailbox sync failed".into()));
+        }
+        Ok(())
+    }
+    .await;
+    if let Err(error) = result {
+        console_error!("Gmail sync: {}", error);
+    }
+}
+
+#[durable_object]
+pub struct Mailbox {
+    api: Api,
+    storage: Storage,
+    // Durable Object requests can interleave at external fetches. Serialize
+    // mailbox operations across these awaits, including the scheduled handler.
+    gate: Mutex<()>,
+}
+
+impl DurableObject for Mailbox {
+    fn new(state: State, env: Env) -> Self {
+        Self {
+            storage: state.storage(),
+            api: Api::new(env),
+            gate: Mutex::new(()),
+        }
+    }
+
+    async fn fetch(&self, mut req: Request) -> Result<Response> {
+        let _lock = self.gate.lock().await;
+        let chat = setting(self.api.env(), "TELEGRAM_CHAT_ID")?
+            .parse::<i64>()
+            .map_err(|_| Error::RustError("Invalid TELEGRAM_CHAT_ID".into()))?;
+        let bot = Bot {
+            api: &self.api,
+            storage: &self.storage,
+            chat,
+        };
+        match (req.path().as_str(), req.method()) {
+            ("/poll", Method::Get) => bot.poll().await?,
+            ("/webhook", Method::Post) => {
+                let Ok(update) = req.json::<Update>().await else {
+                    return Response::error("Invalid update", 400);
+                };
+                let id = update.update_id;
+                if !bot.seen(id).await? {
+                    if let Err(error) = bot.handle(update).await {
+                        console_error!("Telegram update {id}: {error}");
+                        bot.say(
+                            "The operation could not be confirmed. Check Gmail before retrying.",
+                        )
+                        .await?;
+                    }
+                    bot.remember(id).await?;
+                }
+            }
+            _ => return Response::error("Not found", 404),
+        }
+        Response::ok("ok")
+    }
+}
