@@ -26,7 +26,7 @@ crons = ["*/2 * * * *"]
 # KV namespace binding
 [[kv_namespaces]]
 binding = "EMAIL_BOT_KV"
-id = "4965136df5a64d39b02b12cac89455ac"
+id = "b8113e796f1e4e84aa61583b7324c763"
 
 # Environment variables (non-secret)
 [vars]
