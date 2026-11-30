@@ -86,7 +86,7 @@ npx wrangler secret put TELEGRAM_WEBHOOK_SECRET
 # Use the same value when registering the Telegram webhook.
 
 npx wrangler secret put TELEGRAM_CHAT_ID
-# Paste your Telegram chat ID (get it from @userinfobot)
+# Set this after your bot replies to /id in a private chat.
 
 npx wrangler secret put GMAIL_CLIENT_ID
 # Paste your Google OAuth client ID
@@ -100,9 +100,7 @@ npx wrangler secret put GMAIL_REFRESH_TOKEN
 
 ### How to get your Telegram Chat ID
 
-1. Open Telegram and search for **@userinfobot**
-2. Send any message to it
-3. It replies with your **Chat ID** (a number like `123456789`)
+Once the Worker is deployed and its Telegram webhook is registered, open a private chat with your bot and send `/id`. The bot replies with the number to store in `TELEGRAM_CHAT_ID`. You can do this before configuring Gmail.
 
 ## 7. Deploy the Worker
 

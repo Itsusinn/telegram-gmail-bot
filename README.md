@@ -23,6 +23,7 @@ A Telegram bot that lets you manage your Gmail directly from Telegram. Written i
 | Command | Description |
 |---------|-------------|
 | `/start` or `/help` | Show welcome message and available commands |
+| `/id` | Show this private chat’s numeric ID, including before mailbox setup |
 | `/list5` | Show last 5 emails |
 | `/search <query>` | Search emails (Gmail syntax) |
 | `/cancel` | Cancel current action |
@@ -47,11 +48,9 @@ A Telegram bot that lets you manage your Gmail directly from Telegram. Written i
 4. Choose a username ending in `bot` (e.g. `my_gmail_bot`)
 5. Copy the **bot token** (e.g. `123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11`)
 
-#### 2. Telegram Chat ID (via @userinfobot)
+#### 2. Telegram chat ID
 
-1. Open Telegram and search for **@userinfobot**
-2. Send any message to it
-3. It replies with your **Chat ID** (a number like `123456789`)
+After deploying the Worker and registering its webhook, send `/id` in a private chat with your bot. Use the number it replies with as `TELEGRAM_CHAT_ID`. This command also works before the mailbox is configured.
 
 #### 3. Gmail OAuth Credentials (Google Cloud Console)
 
@@ -196,6 +195,7 @@ MIT
 | دستور | توضیح |
 |-------|-------|
 | `/start` یا `/help` | نمایش پیام خوش‌آمدگویی و دستورات موجود |
+| `/id` | نمایش شناسه عددی گفت‌وگوی خصوصی، حتی پیش از راه‌اندازی صندوق ایمیل |
 | `/list5` | نمایش ۵ ایمیل آخر |
 | `/search <query>` | جستجوی ایمیل (سنتاکس Gmail) |
 | `/cancel` | لغو عملیات جاری |
@@ -220,11 +220,9 @@ MIT
 4. یک نام کاربری با پسوند `bot` انتخاب کنید (مثلاً `my_gmail_bot`)
 5. **توکن ربات** را کپی کنید (مثلاً `123456:ABC-DEF1234ghIkl-zyx57W2v1u123ew11`)
 
-#### ۲. شناسه چت تلگرام (از طریق @userinfobot)
+#### ۲. شناسه چت تلگرام
 
-1. تلگرام را باز کنید و **@userinfobot** را جستجو کنید
-2. هر پیامی برایش ارسال کنید
-3. **شناسه چت شما** را برمی‌گرداند (عددی مانند `123456789`)
+پس از استقرار Worker و ثبت وب‌هوک، دستور `/id` را در گفت‌وگوی خصوصی با ربات خود بفرستید. عددی را که ربات برمی‌گرداند در `TELEGRAM_CHAT_ID` وارد کنید. این دستور پیش از پیکربندی صندوق ایمیل نیز کار می‌کند.
 
 #### ۳. احراز هویت Gmail (کنسول Google Cloud)
 

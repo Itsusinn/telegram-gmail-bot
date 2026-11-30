@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Learn how iHsinGmailBot uses and stores Gmail and Telegram data, who receives it, and how to revoke access or request deletion.">
+  <title>Privacy policy · iHsinGmailBot</title>
+  <link rel="icon" href="/logo.png" type="image/png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="mast"><div class="wrap bar">
+    <a class="wordmark" href="/"><img src="/logo.png" width="36" height="36" alt="">iHsinGmailBot</a>
+    <nav aria-label="Main navigation"><a href="/">Home</a><a href="/privacy" aria-current="page">Privacy policy</a></nav>
+  </div></header>
+  <main class="policy wrap"><article>
+    <h1>Privacy policy</h1><p class="note">Last updated <time datetime="2026-12-01">December 1, 2026</time></p>
+    <p class="intro">This policy covers this website and the iHsinGmailBot instance operated by iHsin. You can visit these pages without connecting a mailbox. The bot can access a mailbox only after its owner grants access through Google.</p>
+    <h2>What the bot accesses and why</h2>
+    <p>The bot uses the <code>gmail.modify</code> permission to check for new mail, create previews, and find and display messages. It reads Gmail’s mailbox history ID to track changes, along with message and thread IDs, labels, senders, recipients, subjects, dates, message bodies, and calendar invitations. Once it delivers a new email notification to Telegram, it marks the email as read in Gmail.</p>
+    <p>In the linked Telegram chat, the bot processes chat and message IDs, search terms, button selections, replies you type, and forwarding addresses. At your request, it can send replies, forward messages, respond to invitations, and update labels through Gmail. It asks for confirmation before moving a message to the trash.</p>
+    <h2>Who receives the data</h2>
+    <p>Google handles authorization and Gmail API requests. Cloudflare Workers runs the bot and processes email data. Telegram receives the subjects, senders, previews, and invitation details the bot posts in the linked chat. When you open a message there, Telegram also receives its body. When you reply or forward a message, Gmail sends its contents to the recipients.</p>
+    <p>This service uses Google user data only for the features described here. It does not sell that data or use it for advertising or training general-purpose AI models. Its use and transfer of data from Google APIs follows the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including the Limited Use requirements.</p>
+    <h2>Where data is stored and for how long</h2>
+    <p>When the operator connects a mailbox, Cloudflare Worker Secrets stores credentials such as the OAuth refresh token. The running Worker temporarily caches access tokens in memory and reads email bodies as it processes requests. The bot’s database stores the last Gmail history ID it checked, pending email IDs, recent Telegram update IDs, and the state needed for search pagination and pending chat actions. After an upgrade, the bot may also read existing sync or chat state from Cloudflare KV.</p>
+    <p>Search pagination and pending chat actions expire after ten minutes. Expired records may remain until overwritten or cleared. The bot keeps sync records for the next mailbox check and to retry failed deliveries. Copies sent to Telegram stay in the chat history, where you can delete them.</p>
+    <h2>Revoke access or delete data</h2>
+    <p>To revoke mailbox access, open your <a href="https://myaccount.google.com/connections">Google Account connections</a>, select iHsinGmailBot, and remove its access. To delete credentials and sync records stored by the service, contact the operator below. You can manage sent mail in Gmail and chat messages in Telegram.</p>
+    <h2>Contact the operator</h2>
+    <p>For privacy questions or deletion requests, email <a href="mailto:itsusinn.hk@gmail.com">itsusinn.hk@gmail.com</a>. You can make a request without sharing a password, an OAuth token, or the contents of any email.</p>
+  </article></main>
+  <footer><div class="wrap bar"><span>iHsinGmailBot</span><a href="/">Back to home</a></div></footer>
+</body>
+</html>

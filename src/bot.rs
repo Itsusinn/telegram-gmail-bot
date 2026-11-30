@@ -2,10 +2,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use turingram::{
     methods::{AnswerCallbackQuery, EditMessageText, SendMessage},
-    types::{
-        InlineKeyboardButton, InlineKeyboardButtonKind, MessageKind, ReplyMarkup, Update,
-        UpdateKind,
-    },
+    types::{InlineKeyboardButton, InlineKeyboardButtonKind, ReplyMarkup, Update, UpdateKind},
 };
 use worker::{Date, Error, Result, Storage};
 
@@ -39,7 +36,7 @@ struct Pages {
 }
 
 const TEN_MINUTES: u64 = 600_000;
-const HELP: &str = "📬 Telegram Gmail Bot\n\n/list5 — latest five emails\n/search <query> — search Gmail\n/cancel — cancel the current action\n/help — show commands\n\nExamples:\n/search from:amazon\n/search subject:invoice\n/search is:unread\n/search has:attachment";
+const HELP: &str = "📬 Telegram Gmail Bot\n\n/list5 — latest five emails\n/search <query> — search Gmail\n/cancel — cancel the current action\n/id — show your private chat ID\n/help — show commands\n\nExamples:\n/search from:amazon\n/search subject:invoice\n/search is:unread\n/search has:attachment";
 
 fn button(text: &str, action: &str, id: &str) -> InlineKeyboardButton {
     InlineKeyboardButton {
@@ -210,12 +207,7 @@ impl Bot<'_> {
                 }
             }
             UpdateKind::Message(message) if message.chat.id == self.chat => {
-                let text = match &message.kind {
-                    MessageKind::Text { text, .. } => Some(text.as_str()),
-                    // New Telegram formatting entities can put a text message in Other.
-                    MessageKind::Other(raw) => raw.get("text").and_then(Value::as_str),
-                };
-                if let Some(text) = text {
+                if let Some(text) = crate::telegram::message_text(&message) {
                     self.command(id, text.trim()).await?;
                 }
             }

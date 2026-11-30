@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="iHsinGmailBot is a self-hosted bot that lets you read, search, and reply to Gmail messages in a private Telegram chat.">
+  <title>iHsinGmailBot · Gmail in Telegram</title>
+  <link rel="icon" href="/logo.png" type="image/png">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="mast"><div class="wrap bar">
+    <a class="wordmark" href="/" aria-current="page"><img src="/logo.png" width="36" height="36" alt="">iHsinGmailBot</a>
+    <nav aria-label="Main navigation"><a href="#commands">Commands</a><a href="/privacy">Privacy policy</a></nav>
+  </div></header>
+  <main class="wrap">
+    <section class="hero" aria-labelledby="intro">
+      <div><h1 id="intro">Your <span>Gmail</span> inbox<br>in Telegram</h1>
+        <p class="lede">Get a short preview when new mail arrives. Read the full message, search your inbox, or send a reply from the same private chat.</p>
+        <a class="primary" href="https://t.me/ihsin_gmailbot">Open in Telegram</a>
+        <p class="note">Send <code>/id</code> in a private chat to find your chat ID. Mail commands work in the private chat linked by the operator.</p>
+      </div>
+      <figure class="preview">
+        <figcaption><img src="/logo.png" width="42" height="42" alt=""><strong>iHsinGmailBot</strong><span>Example notification</span></figcaption>
+        <div class="paper"><small>Email preview</small><h2>Friday book club</h2>
+          <p class="sender">Book Club &lt;club@example.com&gt;</p>
+          <p>See you at the bookshop this Friday at seven. Bring a book you’ve enjoyed lately.</p>
+          <div class="actions" aria-label="Example email actions"><span>Read message</span><span>Reply</span><span>Forward</span></div>
+        </div>
+      </figure>
+    </section>
+    <section class="guide" id="commands"><div><h2>Chat commands</h2><p>Send these in the private chat linked to your mailbox.</p></div>
+      <dl class="commands">
+        <div><dt><code>/list5</code></dt><dd>Show the five most recent emails.</dd></div>
+        <div><dt><code>/search is:unread</code></dt><dd>Find unread mail using Gmail search.</dd></div>
+        <div><dt><code>/cancel</code></dt><dd>Cancel a reply, forward, or deletion.</dd></div>
+      </dl>
+    </section>
+    <section class="notice"><h2>Mailbox access</h2><p>Once the mailbox owner grants access through Google, the bot uses the Gmail API to read messages, send replies, and update labels. After it delivers a new email notification to Telegram, it marks that email as read in Gmail. <a href="/privacy">Read the privacy policy.</a></p></section>
+  </main>
+  <footer><div class="wrap bar"><span>iHsinGmailBot</span><nav aria-label="Footer"><a href="/privacy">Privacy policy</a><a href="https://github.com/Itsusinn/telegram-gmail-bot">Source code</a></nav></div></footer>
+</body>
+</html>

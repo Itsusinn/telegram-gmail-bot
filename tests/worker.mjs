@@ -51,7 +51,7 @@ function message(id, labelIds = ["INBOX", "UNREAD"]) {
   };
 }
 
-async function fixture(t) {
+async function fixture(t, chatId = "42") {
   const messages = new Map(["a", "b", "c"].map((id) => [id, message(id)]));
   const telegram = [],
     sent = [],
@@ -77,7 +77,7 @@ async function fixture(t) {
     kvNamespaces: ["EMAIL_BOT_KV"],
     bindings: {
       TELEGRAM_BOT_TOKEN: "fake",
-      TELEGRAM_CHAT_ID: "42",
+      ...(chatId && { TELEGRAM_CHAT_ID: chatId }),
       TELEGRAM_WEBHOOK_SECRET: "fixture",
       GMAIL_CLIENT_ID: "client",
       GMAIL_CLIENT_SECRET: "secret",
@@ -265,7 +265,7 @@ test("webhook authentication, chat restriction and Gmail search pagination", asy
   assert.deepEqual(f.telegram[0].menu_button, { type: "commands" });
   assert.deepEqual(
     f.telegram[1].commands.map((c) => c.command),
-    ["list5", "search", "cancel", "start"],
+    ["list5", "search", "cancel", "start", "id"],
   );
   await f.text("/list5");
   assert.equal(f.queries.at(-1).maxResults, "5");
@@ -288,6 +288,21 @@ test("webhook authentication, chat restriction and Gmail search pagination", asy
   await f.text("/list5");
   await f.tap(next);
   assert.match(f.telegram.at(-1).text, /expired/);
+});
+
+test("private /id works before binding, without exposing mailbox commands", async (t) => {
+  const f = await fixture(t, null);
+  const chat = 5_000_000_042;
+  const update = { update_id: 1, message: telegramMessage(1, chat, "/id") };
+  assert.equal((await f.post(update, "wrong")).status, 403);
+  assert.deepEqual(await (await f.post(update)).json(), {
+    method: "sendMessage", chat_id: chat, text: String(chat),
+  });
+  update.message.chat = { id: -123, type: "group" };
+  assert.equal(await (await f.post(update)).text(), "ok");
+  assert.equal(await (await f.text("/list5", chat)).text(), "ok");
+  assert.deepEqual(f.queries, []);
+  assert.deepEqual(f.telegram, []);
 });
 
 test("threaded replies, forwarding, labels, invite responses and deletion confirmation", async (t) => {

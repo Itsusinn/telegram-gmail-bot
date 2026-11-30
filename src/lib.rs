@@ -7,12 +7,11 @@ mod telegram;
 use api::{Api, setting};
 use bot::Bot;
 use futures_util::lock::Mutex;
-use turingram::types::Update;
+use turingram::types::{ChatType, Update, UpdateKind};
 use worker::*;
 
-fn mailbox(env: &Env) -> Result<durable::Stub> {
-    env.durable_object("MAILBOX")?
-        .get_by_name(&setting(env, "TELEGRAM_CHAT_ID")?)
+fn mailbox(env: &Env, chat: &str) -> Result<durable::Stub> {
+    env.durable_object("MAILBOX")?.get_by_name(chat)
 }
 
 #[event(fetch)]
@@ -29,7 +28,25 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
             {
                 return Response::error("Forbidden", 403);
             }
-            mailbox(&env)?.fetch_with_request(req).await
+            let Ok(update) = req.clone()?.json::<Update>().await else {
+                return Response::error("Invalid update", 400);
+            };
+            if let UpdateKind::Message(message) = &update.kind
+                && telegram::message_text(message).is_some_and(|text| text.trim() == "/id")
+            {
+                if matches!(message.chat.chat_type, ChatType::Private) {
+                    // Telegram executes this method when it receives the webhook response.
+                    let chat = message.chat.id;
+                    return Response::from_json(&serde_json::json!({
+                        "method": "sendMessage", "chat_id": chat, "text": chat.to_string()
+                    }));
+                }
+                return Response::ok("ok");
+            }
+            let Ok(chat) = setting(&env, "TELEGRAM_CHAT_ID") else {
+                return Response::ok("ok");
+            };
+            mailbox(&env, &chat)?.fetch_with_request(req).await
         }
         _ => Response::error("Not found", 404),
     }
@@ -38,7 +55,7 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
 #[event(scheduled)]
 async fn scheduled(_event: ScheduledEvent, env: Env, _ctx: ScheduleContext) {
     let result = async {
-        let response = mailbox(&env)?
+        let response = mailbox(&env, &setting(&env, "TELEGRAM_CHAT_ID")?)?
             .fetch_with_str("https://mailbox.internal/poll")
             .await?;
         if response.status_code() != 200 {

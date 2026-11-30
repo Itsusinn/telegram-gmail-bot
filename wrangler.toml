@@ -1,6 +1,12 @@
 name = "telegram-gmail-bot"
 main = "build/index.js"
 compatibility_date = "2024-12-01"
+workers_dev = true
+routes = [{ pattern = "gmailbot.ihsin.dev", custom_domain = true }]
+
+[assets]
+directory = "./public"
+html_handling = "drop-trailing-slash"
 
 [build]
 command = "worker-build --release"
