@@ -16,6 +16,7 @@ A Telegram bot that lets you manage your Gmail directly from Telegram. Written i
 - Reply, forward, star, mark important, or delete emails
 - Send an acceptance or decline email for calendar invitations
 - Automatic notifications for new unread emails (every 2 minutes)
+- Open Inbox from the private chat menu to search Gmail and read full messages. New mail stays unread until you open it in the Mini App or select Show in chat.
 - Paginated email listing
 
 ### Commands
@@ -169,8 +170,9 @@ Telegram → Cloudflare Worker (/webhook)
 
 Cron (*/2 * * * *) → Cloudflare Worker (scheduled)
                 ├── Fetch unread from Gmail
-                ├── Send new emails to Telegram
-                └── Mark as read
+                └── Send previews to Telegram
+
+Open full message in chat or Mini App → Mark as read in Gmail
 ```
 
 ### License
@@ -189,6 +191,7 @@ MIT
 - پاسخ، انتقال، ستاره‌دار کردن، مهم نشان دادن یا حذف ایمیل‌ها
 - پذیرش یا رد دعوت‌نامه‌های تقویم
 - اعلان خودکار برای ایمیل‌های خوانده‌نشده (هر ۲ دقیقه)
+- جستجو و خواندن متن کامل ایمیل از منوی Inbox در تلگرام. ایمیل پس از باز کردن متن کامل در مینی‌اپ یا زدن Show در چت، خوانده‌شده علامت می‌خورد.
 - صفحه‌بندی لیست ایمیل‌ها
 
 ### دستورات
@@ -338,8 +341,9 @@ MIT
 
 Cron (*/2 * * * *) → Cloudflare Worker (scheduled)
                 ├── دریافت ایمیل‌های خوانده‌نشده از Gmail
-                ├── ارسال ایمیل‌های جدید به تلگرام
-                └── علامت‌گذاری به عنوان خوانده شده
+                └── ارسال پیش‌نمایش به تلگرام
+
+باز کردن متن کامل در چت یا مینی‌اپ ← علامت‌گذاری به عنوان خوانده‌شده
 ```
 
 ### مجوز

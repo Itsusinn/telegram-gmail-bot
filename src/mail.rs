@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 use base64::{
@@ -8,7 +8,7 @@ use base64::{
 use chrono::{DateTime, NaiveDate, NaiveDateTime};
 use mailparse::{MailAddr, addrparse};
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 #[derive(Default, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
@@ -25,6 +25,7 @@ pub struct Part {
 struct Body {
     data: String,
     attachment_id: String,
+    size: usize,
 }
 
 #[derive(Deserialize)]
@@ -33,7 +34,109 @@ struct Header {
     value: String,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReaderPart {
+    Html(String),
+    Text(String),
+}
+
 impl Part {
+    fn is_attachment(&self) -> bool {
+        !self.filename.is_empty()
+            || self
+                .header("Content-Disposition")
+                .split(';')
+                .next()
+                .unwrap_or("")
+                .trim()
+                .eq_ignore_ascii_case("attachment")
+    }
+
+    fn offers(&self, mime: &str) -> bool {
+        !self.is_attachment()
+            && (self.mime_type.eq_ignore_ascii_case(mime)
+                || (self.mime_type.starts_with("multipart/")
+                    && self.parts.iter().any(|p| p.offers(mime))))
+    }
+
+    fn reader_parts<'a>(
+        &'a self,
+        api: &'a crate::api::Api,
+        id: &'a str,
+        prefer_html: bool,
+    ) -> futures_util::future::LocalBoxFuture<'a, worker::Result<Vec<ReaderPart>>> {
+        Box::pin(async move {
+            if self.is_attachment() {
+                return Ok(Vec::new());
+            }
+            let mime = self.mime_type.to_ascii_lowercase();
+            if mime.starts_with("multipart/") {
+                let mut parts: Vec<_> = self.parts.iter().collect();
+                if mime == "multipart/alternative" {
+                    let preferred = if prefer_html {
+                        "text/html"
+                    } else {
+                        "text/plain"
+                    };
+                    parts.sort_by_key(|p| !p.offers(preferred));
+                } else if mime == "multipart/related" {
+                    let content_type = mailparse::parse_content_type(self.header("Content-Type"));
+                    if let Some(start) = content_type.params.get("start") {
+                        parts.sort_by_key(|p| p.header("Content-ID") != start);
+                    }
+                }
+                let mut blocks = Vec::new();
+                for part in parts {
+                    let contents = part.reader_parts(api, id, prefer_html).await?;
+                    if !contents.is_empty() {
+                        blocks.extend(contents);
+                        if mime == "multipart/alternative" || mime == "multipart/related" {
+                            break;
+                        }
+                    }
+                }
+                return Ok(blocks);
+            }
+            if !matches!(mime.as_str(), "text/plain" | "text/html") {
+                return Ok(Vec::new());
+            }
+            let external: Body;
+            let data = if self.body.data.is_empty() && !self.body.attachment_id.is_empty() {
+                external = api
+                    .read(&format!(
+                        "messages/{id}/attachments/{}",
+                        self.body.attachment_id
+                    ))
+                    .await?;
+                &external.data
+            } else {
+                &self.body.data
+            };
+            let bytes = decode_bytes(data)
+                .map_err(|_| worker::Error::RustError("Invalid Gmail body encoding".into()))?;
+            let content_type = mailparse::parse_content_type(self.header("Content-Type"));
+            let charset = content_type
+                .params
+                .get("charset")
+                .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()))
+                .unwrap_or(encoding_rs::UTF_8);
+            let (text, _, _) = charset.decode(&bytes);
+            if mime == "text/html" && prefer_html && !text.trim().is_empty() {
+                return Ok(vec![ReaderPart::Html(text.into_owned())]);
+            }
+            let text = if mime == "text/html" {
+                plain_html(&text)
+            } else {
+                text.into_owned()
+            };
+            Ok(if text.trim().is_empty() {
+                Vec::new()
+            } else {
+                vec![ReaderPart::Text(text)]
+            })
+        })
+    }
     fn header(&self, name: &str) -> &str {
         self.headers
             .iter()
@@ -66,10 +169,14 @@ pub struct Mail {
     pub payload: Part,
 }
 
-pub fn decode(data: &str) -> String {
+fn decode_bytes(data: &str) -> Result<Vec<u8>, base64::DecodeError> {
     URL_SAFE_NO_PAD
         .decode(data)
         .or_else(|_| URL_SAFE.decode(data))
+}
+
+pub fn decode(data: &str) -> String {
+    decode_bytes(data)
         .ok()
         .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
         .unwrap_or_default()
@@ -94,10 +201,14 @@ pub fn clip(text: &str, limit: usize) -> String {
 }
 
 fn plain_html(text: &str) -> String {
+    static HIDDEN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?is)<!--.*?-->|<head\b[^>]*>.*?</head\s*>|<style\b[^>]*>.*?</style\s*>|<script\b[^>]*>.*?</script\s*>").unwrap()
+    });
     static BREAKS: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(?i)<(?:br\s*/?|/p|/div|/tr|/li)>").unwrap());
     static TAGS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)<[^>]+>").unwrap());
-    let lines = BREAKS.replace_all(text, "\n");
+    let visible = HIDDEN.replace_all(text, "");
+    let lines = BREAKS.replace_all(&visible, "\n");
     html_escape::decode_html_entities(&TAGS.replace_all(&lines, ""))
         .trim()
         .to_owned()
@@ -122,6 +233,89 @@ pub fn address(raw: &str) -> Option<String> {
 }
 
 impl Mail {
+    pub async fn full_text(&self, api: &crate::api::Api) -> worker::Result<String> {
+        let parts = self.payload.reader_parts(api, &self.id, false).await?;
+        Ok(parts
+            .into_iter()
+            .filter_map(|p| match p {
+                ReaderPart::Text(text) => Some(text),
+                ReaderPart::Html(_) => None,
+            })
+            .collect::<Vec<_>>()
+            .join("\n\n"))
+    }
+
+    pub async fn reader(
+        &self,
+        api: &crate::api::Api,
+    ) -> worker::Result<(Vec<ReaderPart>, HashMap<String, String>)> {
+        let parts = self.payload.reader_parts(api, &self.id, true).await?;
+        static CID: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r#"(?i)\bcid:([^\s"'()<>]+)"#).unwrap());
+        let mut referenced = HashSet::new();
+        for part in &parts {
+            if let ReaderPart::Html(html) = part {
+                for cap in CID.captures_iter(html) {
+                    referenced.insert(
+                        percent_encoding::percent_decode_str(&cap[1])
+                            .decode_utf8_lossy()
+                            .into_owned(),
+                    );
+                }
+            }
+        }
+        let mut images = HashMap::new();
+        let mut remaining = 3 * 1024 * 1024;
+        let mut fetched = 0;
+        if !referenced.is_empty() {
+            for part in self.parts() {
+                let cid = part.header("Content-ID").trim_matches(['<', '>']);
+                let mime = part.mime_type.to_ascii_lowercase();
+                if !referenced.remove(cid)
+                    || !matches!(
+                        mime.as_str(),
+                        "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+                    )
+                {
+                    continue;
+                }
+                let limit = remaining.min(1024 * 1024);
+                if part.body.size > limit {
+                    continue;
+                }
+                let external: Body;
+                let data = if !part.body.data.is_empty() {
+                    &part.body.data
+                } else if !part.body.attachment_id.is_empty() && part.body.size > 0 && fetched < 8 {
+                    fetched += 1;
+                    let path = format!(
+                        "messages/{}/attachments/{}",
+                        self.id, part.body.attachment_id
+                    );
+                    let Ok(Some(body)) = api.optional(&path).await else {
+                        continue;
+                    };
+                    external = body;
+                    &external.data
+                } else {
+                    continue;
+                };
+                if data.len() > limit.div_ceil(3) * 4 {
+                    continue;
+                }
+                if let Ok(bytes) = decode_bytes(data)
+                    && bytes.len() <= limit
+                {
+                    remaining -= bytes.len();
+                    images.insert(
+                        cid.to_owned(),
+                        format!("data:{mime};base64,{}", STANDARD.encode(bytes)),
+                    );
+                }
+            }
+        }
+        Ok((parts, images))
+    }
     pub fn has(&self, label: &str) -> bool {
         self.label_ids.iter().any(|s| s == label)
     }

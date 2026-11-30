@@ -120,7 +120,7 @@ impl Bot<'_> {
         match message_id {
             Some(message_id) => {
                 self.api
-                    .telegram(EditMessageText {
+                    .edit_message(EditMessageText {
                         chat_id: self.chat,
                         message_id,
                         text,
@@ -397,13 +397,21 @@ impl Bot<'_> {
                 if action.starts_with("cancel") {
                     self.save_conversation(&None).await?;
                 }
-                let body = mail.text();
+                let body = if action == "show" {
+                    mail.full_text(self.api).await?
+                } else {
+                    mail.text()
+                };
                 self.message(
                     edit,
                     &format!("{}\n\n{}", heading(&mail), body),
                     Some(actions(&mail, mail.calendar(None, &body).is_some())),
                 )
-                .await
+                .await?;
+                if action == "show" && mail.has("UNREAD") {
+                    self.api.mark_read(id).await?;
+                }
+                Ok(())
             }
             "reply" | "forward" | "delete" => {
                 let (kind, prompt, keys) = match action {
@@ -507,7 +515,13 @@ impl Bot<'_> {
         {
             text.push_str(&format!("\n\n📅 Calendar invite:\n{event}"));
         }
-        self.message(None, &text, Some(actions(mail, event.is_some())))
+        self.api
+            .notify_with_reader(
+                self.chat,
+                clip(&text, 4096),
+                &mail.id,
+                actions(mail, event.is_some()),
+            )
             .await
     }
 }

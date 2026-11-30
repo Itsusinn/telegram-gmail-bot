@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -10,6 +11,16 @@ const root = fileURLToPath(new URL("../build/", import.meta.url));
 const encoded = (text) => Buffer.from(text).toString("base64url");
 const telegramUser = { id: 42, is_bot: false, first_name: "Owner" };
 const telegramBot = { id: 99, is_bot: true, first_name: "Gmail" };
+
+function initData(id = 42, date = Math.floor(Date.now() / 1000)) {
+  const params = new URLSearchParams({
+    auth_date: String(date), query_id: "signed +/=", user: JSON.stringify({id, first_name: "Owner"}),
+  });
+  const secret = createHmac("sha256", "WebAppData").update("fake").digest();
+  const check = [...params].map(([k, v]) => k + "=" + v).join("\n");
+  params.set("hash", createHmac("sha256", secret).update(check).digest("hex"));
+  return params.toString();
+}
 
 function telegramMessage(message_id, chat_id, text, from = telegramUser) {
   return {
@@ -63,10 +74,12 @@ async function fixture(t, chatId = "42") {
     historyOnly: false,
     expired: false,
     failMarkRead: false,
+    unchangedEdit: false,
     failSend: false,
     rejectTelegramSend: false,
     avatarCount: 0,
     rejectAvatarUpload: false,
+    recoveryPageSize: 5,
   };
   const json = (value) => Response.json(value);
   const mf = new Miniflare({
@@ -115,6 +128,9 @@ async function fixture(t, chatId = "42") {
         assert.match(req.headers.get("content-type"), /application\/json/);
         const data = await req.json();
         telegram.push({ method, ...data });
+        if (method === "editMessageText" && scenario.unchangedEdit) {
+          return Response.json({ok: false, error_code: 400, description: "Bad Request: message is not modified"}, {status: 400});
+        }
         if (method === "getMe") return json({ ok: true, result: telegramBot });
         if (method === "getUserProfilePhotos") {
           assert.equal(data.user_id, telegramBot.id);
@@ -165,11 +181,13 @@ async function fixture(t, chatId = "42") {
       if (path === "messages") {
         const q = Object.fromEntries(url.searchParams);
         queries.push(q);
-        if (q.q.startsWith("in:inbox is:unread")) {
+        if (q.q.startsWith("in:inbox after:")) {
+          const start = Number(q.pageToken || 0);
+          const all = [...messages.values()].filter(m => m.labelIds.includes("INBOX"));
+          const end = start + scenario.recoveryPageSize;
           return json({
-            messages: [...messages.values()]
-              .filter((m) => m.labelIds.includes("UNREAD"))
-              .map((m) => ({ id: m.id })),
+            messages: all.slice(start, end).map(m => ({id: m.id})),
+            nextPageToken: end < all.length ? String(end) : undefined,
           });
         }
         return json(
@@ -190,6 +208,9 @@ async function fixture(t, chatId = "42") {
       const [, id, action] = path.split("/");
       const mail = messages.get(id);
       if (!mail) return new Response(null, { status: 404 });
+      if (action === "attachments" && path.endsWith("/long-text")) {
+        return json({data: encoded("Long text. ".repeat(1000) + "END")});
+      }
       if (action === "attachments")
         return json({
           data: encoded(
@@ -283,7 +304,7 @@ test("webhook authentication, chat restriction and Gmail search pagination", asy
     f.telegram.map((x) => x.method),
     ["setChatMenuButton", "setMyCommands", "sendMessage"],
   );
-  assert.deepEqual(f.telegram[0].menu_button, { type: "commands" });
+  assert.deepEqual(f.telegram[0].menu_button, { type: "web_app", text: "Inbox", web_app: {url: "https://mail.example.org/app"} });
   assert.deepEqual(
     f.telegram[1].commands.map((c) => c.command),
     ["list5", "search", "cancel", "start", "id", "help"],
@@ -351,6 +372,70 @@ test("setup authenticates before any changes and can recover without duplicating
   assert.equal(f.scenario.avatarCount, 1);
 });
 
+test("Mini App authenticates before Gmail and opens full messages on demand", async (t) => {
+  const f = await fixture(t);
+  const api = (action, body, auth = initData()) => f.mf.dispatchFetch("https://test.invalid/api/mail/" + action, {
+    method: "POST", headers: {"Content-Type": "application/json", Authorization: "tma " + auth}, body: JSON.stringify(body),
+  });
+  for (const invalid of ["", initData(99), initData(42, 1), initData(42, Math.floor(Date.now()/1000) + 300),
+    initData().replace("Owner", "Guest"), initData() + "&user=%7B%22id%22%3A42%7D"]) {
+    assert.equal((await api("list", {}, invalid)).status, 403);
+    assert.equal((await api("open", {id: "a"}, invalid)).status, 403);
+  }
+  assert.deepEqual(f.queries, []);
+  const first = await api("list", {});
+  assert.equal(first.headers.get("Cache-Control"), "no-store");
+  const list = await first.json();
+  assert.equal(list.messages[0].unread, true);
+  assert.equal(list.messages[0].body, undefined);
+  assert.equal(f.queries[0].q, "in:inbox");
+  const page = await (await api("list", {query: "from:alice", page: list.next})).json();
+  assert.equal(f.queries.at(-1).pageToken, "cursor +/=");
+  assert.equal(f.queries.at(-1).q, "from:alice");
+  assert.equal(page.messages[0].id, "b");
+  assert.ok(f.messages.get("a").labelIds.includes("UNREAD"));
+  assert.equal((await api("open", {id: "../bad"})).status, 400);
+  assert.equal((await api("open", {id: "missing"})).status, 404);
+  const mail = f.messages.get("a");
+  mail.payload.parts = [
+    {mimeType: "multipart/alternative", parts: [
+      {mimeType: "text/html", body: {data: encoded("<b>alternative</b>")}},
+      {mimeType: "text/plain", body: {attachmentId: "long-text"}},
+    ]},
+    {mimeType: "text/plain", body: {data: encoded("second part")}},
+    {mimeType: "text/plain", filename: "notes.txt", body: {data: encoded("private attachment")}},
+  ];
+  f.scenario.failMarkRead = true;
+  assert.equal((await api("open", {id: "a"})).status, 502);
+  assert.ok(mail.labelIds.includes("UNREAD"));
+  const opened = await (await api("open", {id: "a"})).json();
+  assert.equal(opened.body, "Long text. ".repeat(1000) + "END\n\nsecond part");
+  const html = '<style>.action{padding:8px}</style><a class="action" href="https://example.org/">Open</a><img src="cid:logo%40mail">';
+  mail.payload.parts[0].parts = [
+    {mimeType: "text/plain", body: {data: encoded("Plain alternative")}},
+    {mimeType: "multipart/related", parts: [
+      {mimeType: "text/html", body: {data: encoded(html)}},
+      {mimeType: "image/png", filename: "logo.png", headers: [{name:"Content-ID",value:"<logo@mail>"}], body: {data: encoded("image bytes")}},
+    ]},
+  ];
+  const rich = await (await api("open", {id:"a", formatted:true})).json();
+  assert.deepEqual(rich.parts, [{html}, {text:"second part"}]);
+  assert.deepEqual(rich.images, {"logo@mail":"data:image/png;base64," + Buffer.from("image bytes").toString("base64")});
+  assert.equal((await (await api("open", {id:"a"})).json()).body, "Plain alternative\n\nsecond part");
+  assert.ok(f.messages.get("b").labelIds.includes("UNREAD"));
+  assert.deepEqual((await (await api("open", {id:"b", formatted:true})).json()).parts,
+    [{text:"Please review the report. 欢迎参加。"}]);
+  assert.ok(!mail.labelIds.includes("UNREAD"));
+  assert.ok(!f.messages.get("b").labelIds.includes("UNREAD"));
+  f.messages.get("b").payload = {
+    mimeType: "text/html", headers: [{name: "Content-Type", value: "text/html; charset=windows-1252"}],
+    body: {data: Buffer.from("<head><style>hidden</style></head><p>caf\xe9</p>", "latin1").toString("base64url")},
+  };
+  assert.equal((await (await api("open", {id: "b"})).json()).body, "café");
+  const htmlOnly = await (await api("open", {id:"b", formatted:true})).json();
+  assert.match(htmlOnly.parts[0].html, /<p>café<\/p>/);
+});
+
 test("private /id works before binding, without exposing mailbox commands", async (t) => {
   const f = await fixture(t, null);
   const chat = 5_000_000_042;
@@ -368,8 +453,14 @@ test("private /id works before binding, without exposing mailbox commands", asyn
 
 test("threaded replies, forwarding, labels, invite responses and deletion confirmation", async (t) => {
   const f = await fixture(t);
+  f.scenario.failMarkRead = true;
+  await f.tap("show:a");
+  assert.ok(f.messages.get("a").labelIds.includes("UNREAD"));
+  f.scenario.unchangedEdit = true;
   await f.tap("show:a");
   assert.match(f.telegram.at(-1).text, /欢迎参加/);
+  assert.ok(!f.messages.get("a").labelIds.includes("UNREAD"));
+  f.scenario.unchangedEdit = false;
   await f.tap("reply:a");
   await Promise.all([f.text("收到", 42, 1001), f.text("收到", 42, 1001)]);
   assert.equal(f.sent.length, 1);
@@ -419,7 +510,7 @@ test("Telegram text with an unmodeled formatting entity still reaches the comman
   assert.equal(f.queries[0].maxResults, "5");
 });
 
-test("a rejected Telegram notification leaves Gmail unread until redelivery succeeds", async (t) => {
+test("a rejected notification is retried without marking the message read", async (t) => {
   const f = await fixture(t);
   await f.tick();
   f.scenario.history = "12";
@@ -429,7 +520,8 @@ test("a rejected Telegram notification leaves Gmail unread until redelivery succ
   assert.ok(f.messages.get("a").labelIds.includes("UNREAD"));
   await f.tick();
   assert.deepEqual(f.telegram[1], f.telegram[0]);
-  assert.ok(!f.messages.get("a").labelIds.includes("UNREAD"));
+  assert.ok(f.messages.get("a").labelIds.includes("UNREAD"));
+  assert.equal(f.telegram[1].reply_markup.inline_keyboard[0][0].web_app.url, "https://mail.example.org/app?message=a");
 });
 
 test("legacy KV prompt and ambiguous Gmail send are safe to retry", async (t) => {
@@ -495,18 +587,15 @@ test("empty polls keep checking Gmail and only write when history advances", asy
   }
 });
 
-test("scheduled baseline, paginated history and retry after mark-read failure", async (t) => {
+test("notifications advance through paginated history while messages remain unread", async (t) => {
   const f = await fixture(t);
   await f.tick();
   assert.equal(f.telegram.length, 0);
   f.scenario.history = "12";
-  f.scenario.failMarkRead = true;
   await f.tick();
   assert.equal(f.telegram.length, 1);
   assert.match(f.telegram[0].text, /Planning/);
-  await f.tick();
-  assert.equal(f.telegram.length, 1);
-  assert.ok(!f.messages.get("a").labelIds.includes("UNREAD"));
+  assert.ok(f.messages.get("a").labelIds.includes("UNREAD"));
   await f.tick();
   assert.equal(f.histories.at(-1).pageToken, "second");
   assert.equal(f.telegram.length, 2);
@@ -527,7 +616,7 @@ test("first empty poll checkpoints an imported KV cursor and its scan time", asy
     f.histories.map((q) => q.startHistoryId),
     ["10", "10"],
   );
-  assert.match(f.queries[0].q, /^in:inbox is:unread after:[1-9]\d*$/);
+  assert.match(f.queries[0].q, /^in:inbox after:[1-9]\d*$/);
 });
 
 test("expired legacy history recovers unread mail and resumes at the snapshot", async (t) => {
@@ -535,15 +624,20 @@ test("expired legacy history recovers unread mail and resumes at the snapshot", 
   const kv = await f.mf.getKVNamespace("EMAIL_BOT_KV");
   await kv.put("gmail_history_id", "old");
   await kv.put("last_check_ts", "1795000000");
+  f.scenario.recoveryPageSize = 2;
   f.scenario.expired = true;
   await f.tick();
   assert.equal(f.histories[0].startHistoryId, "old");
-  assert.equal(f.queries[0].q, "in:inbox is:unread after:1794999999");
-  assert.equal(f.telegram.length, 3);
+  assert.equal(f.queries[0].q, "in:inbox after:1794999999");
+  assert.equal(f.telegram.length, 2);
   await f.tick();
+  assert.equal(f.queries[1].pageToken, "2");
+  assert.equal(f.telegram.length, 3);
   f.scenario.expired = false;
+  f.scenario.history = "12"; // Overlap the recovered IDs with live history.
   await f.tick();
   assert.equal(f.histories.at(-1).startHistoryId, "10");
+  await f.tick();
   assert.equal(f.telegram.length, 3);
 });
 

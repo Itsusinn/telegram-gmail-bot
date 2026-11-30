@@ -120,13 +120,17 @@ curl --fail-with-body -X POST "https://{WORKER_HOST}/setup" \
 ```
 
 
-The Worker registers the webhook, publishes the slash commands and default menu button, and uploads the project logo if the bot has no profile photo. It keeps pending Telegram updates. The JSON response reports each step. If a Telegram request fails, the endpoint returns HTTP 502 and you can retry. An existing avatar is reported as `already_set`.
+The Worker registers the webhook, publishes the slash commands and configures the Inbox menu button for the linked private chat, and uploads the project logo if the bot has no profile photo. It keeps pending Telegram updates. The JSON response reports each step. If a Telegram request fails, the endpoint returns HTTP 502 and you can retry. An existing avatar is reported as `already_set`.
 
 When upgrading from TypeScript, set `TELEGRAM_WEBHOOK_SECRET` and register the webhook again. Existing Gmail OAuth secrets and the Telegram bot token can be reused.
+
+After upgrading, repeat the authenticated setup request or send /start in the linked private chat to refresh its menu. The Mini App runs at /app on the webhook domain. Its mailbox API checks Telegram’s signature, the configured owner ID, and a one-hour launch lifetime. Reopen the Mini App to renew access. Notifications and search results leave mail unread. Opening the full text in the Mini App or choosing Show in chat marks that message as read.
 
 The first scheduled run on a fresh deployment records a baseline. The Worker checks Gmail every two minutes. An empty poll with an unchanged history cursor makes no SQLite writes. If Gmail expires a history cursor, the Worker checks unread inbox mail since the scan that produced its last saved checkpoint. For a legacy cursor with no recorded timestamp, it starts a fresh baseline to preserve older unread mail.
 
 ## 9. Test the Bot
+
+`npm run build` builds the Svelte Mini App with Vite alongside the Rust Worker. The reader prefers the HTML alternative and displays its tables, styles, links and embedded images in a sandboxed document. Remote assets stay blocked. Run `npm run test:reader` with Chrome installed to exercise the production frontend on a mobile-sized viewport.
 
 1. Open your bot in Telegram
 2. Send `/start`
@@ -156,6 +160,7 @@ Telegram → Cloudflare Worker (/webhook)
 Cron (*/2 * * * *) → Cloudflare Worker (scheduled)
                 ├── Fetch unread from Gmail
                 ├── Resume the stored Gmail history cursor
-                ├── Send new emails to Telegram
-                └── Mark as read
+                └── Send previews to Telegram
+
+Open full message in chat or Mini App → Mark as read in Gmail
 ```

@@ -18,7 +18,9 @@ struct Cursor {
     // Payload is saved before delivery. Resume a partially delivered history page
     // before committing its next cursor, including after a Worker restart.
     batch: VecDeque<String>,
-    mark_read: Option<String>,
+    // Older versions checkpointed a delivered notification before marking it read.
+    #[serde(rename = "mark_read", skip_serializing_if = "Option::is_none")]
+    legacy_delivered: Option<String>,
     next_history: Option<String>,
     next_page: Option<String>,
     recovery_baseline: Option<String>,
@@ -63,7 +65,7 @@ impl Bot<'_> {
             }
         };
         if cursor.batch.is_empty()
-            && cursor.mark_read.is_none()
+            && cursor.legacy_delivered.is_none()
             && cursor.next_history.is_none()
             && cursor.next_page.is_none()
         {
@@ -76,24 +78,41 @@ impl Bot<'_> {
             }
         }
 
+        let sql = self.storage.sql();
+        sql.exec("CREATE TABLE IF NOT EXISTS notified (id TEXT PRIMARY KEY, delivered_at INTEGER NOT NULL)", None)?;
         for _ in 0..BATCH {
-            if cursor.mark_read.is_none() {
-                let Some(id) = cursor.batch.front() else {
-                    break;
-                };
-                if let Some(mail) = self.api.message(id, false).await?
+            let Some(id) = cursor.batch.front() else {
+                break;
+            };
+            let delivered = !sql
+                .exec(
+                    "SELECT id FROM notified WHERE id = ?",
+                    vec![id.as_str().into()],
+                )?
+                .to_array::<serde_json::Value>()?
+                .is_empty();
+            let legacy = cursor.legacy_delivered.as_ref() == Some(id);
+            if !delivered {
+                let mut sent = legacy;
+                if !legacy
+                    && let Some(mail) = self.api.message(id, false).await?
                     && mail.has("INBOX")
                     && mail.has("UNREAD")
                 {
                     self.notify(&mail).await?;
-                    cursor.mark_read = Some(id.clone());
-                    self.storage.put("sync", &cursor).await?;
+                    sent = true;
+                }
+                if sent {
+                    sql.exec(
+                        "INSERT INTO notified VALUES (?, ?)",
+                        vec![
+                            id.as_str().into(),
+                            ((Date::now().as_millis() / 1000) as i64).into(),
+                        ],
+                    )?;
                 }
             }
-            if let Some(id) = &cursor.mark_read {
-                self.api.mark_read(id).await?;
-                cursor.mark_read = None;
-            }
+            cursor.legacy_delivered = None;
             cursor.batch.pop_front();
             self.storage.put("sync", &cursor).await?;
         }
@@ -102,6 +121,12 @@ impl Bot<'_> {
             if let Some(history) = cursor.next_history.take() {
                 cursor.history = history;
                 cursor.checked_at = cursor.scan_started;
+                // Recovery can overlap the next history scan. Keep receipts across
+                // that boundary, including the second shared by both scans.
+                sql.exec(
+                    "DELETE FROM notified WHERE delivered_at < ?",
+                    vec![(cursor.checked_at.saturating_sub(1) as i64).into()],
+                )?;
             }
             self.storage.put("sync", &cursor).await?;
         }
@@ -156,17 +181,16 @@ impl Bot<'_> {
                 return Ok(true);
             }
         }
-        let search = format!(
-            "in:inbox is:unread after:{}",
-            cursor.checked_at.saturating_sub(1)
-        );
-        // Successful delivery removes UNREAD. Read the first page each time so
-        // removing messages cannot shift the next page out from under the scan.
-        let listing = self.api.listing(&search, BATCH, None).await?;
+        let search = format!("in:inbox after:{}", cursor.checked_at.saturating_sub(1));
+        let listing = self
+            .api
+            .listing(&search, BATCH, cursor.page.as_deref())
+            .await?;
+        cursor.next_page = listing.next_page_token;
         cursor
             .batch
             .extend(listing.messages.into_iter().map(|m| m.id));
-        if cursor.batch.is_empty() {
+        if cursor.next_page.is_none() {
             cursor.next_history = cursor.recovery_baseline.take();
         }
         Ok(true)

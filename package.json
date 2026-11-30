@@ -6,11 +6,16 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "tail": "wrangler tail",
-    "build": "worker-build --release",
-    "test": "npm run build && node --test tests/worker.mjs"
+    "build": "vite build && worker-build --release",
+    "test": "npm run build && node --test tests/worker.mjs",
+    "test:reader": "vite build && node --test tests/reader.mjs"
   },
   "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "^7.3.2",
     "miniflare": "4.20260424.0",
+    "playwright-core": "^1.65.1",
+    "svelte": "^5.59.2",
+    "vite": "^8.4.0",
     "wrangler": "4.85.0"
   }
 }

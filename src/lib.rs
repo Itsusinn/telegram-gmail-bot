@@ -1,6 +1,7 @@
 mod api;
 mod bot;
 mod mail;
+mod miniapp;
 mod setup;
 mod sync;
 mod telegram;
@@ -18,6 +19,14 @@ fn mailbox(env: &Env, chat: &str) -> Result<durable::Stub> {
 #[event(fetch)]
 async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     match (req.path().as_str(), req.method()) {
+        (path, _) if path.starts_with("/api/mail/") => {
+            let response = miniapp::route(req, &env)
+                .await
+                .or_else(|_| Response::error("Mailbox temporarily unavailable", 502))?;
+            let headers = response.headers().clone();
+            headers.set("Cache-Control", "no-store")?;
+            Ok(response.with_headers(headers))
+        }
         ("/health", _) => Response::ok("ok"),
         ("/setup", Method::Post) => {
             let secret = setting(&env, "TELEGRAM_WEBHOOK_SECRET")?;
@@ -120,6 +129,11 @@ impl DurableObject for Mailbox {
             chat,
         };
         match (req.path().as_str(), req.method()) {
+            ("/api/mail/list" | "/api/mail/open", Method::Post) => {
+                return miniapp::mailbox_request(&self.api, req)
+                    .await
+                    .or_else(|_| Response::error("Gmail temporarily unavailable", 502));
+            }
             ("/poll", Method::Get) => bot.poll().await?,
             ("/webhook", Method::Post) => {
                 let Ok(update) = req.json::<Update>().await else {

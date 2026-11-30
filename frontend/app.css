@@ -1,0 +1,39 @@
+:root {
+  color-scheme: var(--tg-color-scheme, light);
+  --bg: var(--tg-theme-bg-color, #fffdf9);
+  --ink: var(--tg-theme-text-color, #24213d);
+  --hint: var(--tg-theme-subtitle-text-color, #656372);
+  --wash: var(--tg-theme-secondary-bg-color, #f3eee8);
+  --accent: var(--tg-theme-button-color, #a63f2d);
+  font: 16px/1.5 Inter, "Segoe UI", system-ui, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 48rem; margin: auto; padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right)) max(2rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left)); }
+header, form { display: flex; align-items: center; gap: .75rem; }
+header { margin: .5rem 0 1.25rem; }
+header img { border-radius: .7rem; }
+h1 { font-size: 1.7rem; line-height: 1.2; margin: 0; overflow-wrap: anywhere; }
+input, button { font: inherit; border: 0; border-radius: .65rem; }
+input { flex: 1; min-width: 0; padding: .7rem; color: var(--ink); background: var(--wash); }
+button { cursor: pointer; padding: .7rem 1rem; background: var(--accent); color: var(--tg-theme-button-text-color, white); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button.secondary { color: var(--ink); background: var(--wash); }
+ul { list-style: none; padding: 0; margin: 1rem 0; }
+li { border-bottom: 1px solid var(--tg-theme-section-separator-color, var(--wash)); }
+.mail { width: 100%; text-align: left; color: inherit; background: transparent; padding: .9rem .4rem .9rem 1rem; position: relative; }
+.mail.unread::before { content: ""; background: var(--accent); width: .4rem; height: .4rem; border-radius: 50%; position: absolute; top: 1.45rem; left: 0; }
+.mail span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mail .subject { font-weight: 500; }
+.mail.unread .subject { font-weight: 750; }
+.from, .snippet, #date, #status { color: var(--hint); font-size: .9rem; }
+article { margin-top: 1.5rem; overflow-wrap: anywhere; }
+#sender { margin-top: 1rem; }
+#body { margin-top: 1.25rem; padding-top: 1.25rem; border-top: 1px solid var(--wash); line-height: 1.55; }
+#body p { margin: 0; white-space: pre-wrap; }
+#body p + p { margin-top: .75em; }
+#body a { color: var(--tg-theme-link-color, var(--accent)); text-underline-offset: .15em; }
+#body a small { font-size: .82em; }
+[hidden] { display: none !important; }

@@ -5,11 +5,12 @@ workers_dev = true
 routes = [{ pattern = "gmailbot.ihsin.dev", custom_domain = true }]
 
 [assets]
-directory = "./public"
+directory = "./dist"
 html_handling = "drop-trailing-slash"
 
 [build]
-command = "worker-build --release"
+command = "npm run build"
+watch_dir = ["src", "frontend", "public", "app.html", "vite.config.mjs"]
 
 [[durable_objects.bindings]]
 name = "MAILBOX"

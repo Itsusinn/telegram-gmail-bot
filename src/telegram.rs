@@ -2,8 +2,8 @@ use crate::api::{Api, setting};
 use serde::Serialize;
 use turingram::{
     client::{Client, Error as ClientError, worker_0_8::Executor},
-    methods::Method,
-    types::{Message, MessageKind, True},
+    methods::{EditMessageText, Method},
+    types::{Message, MessageKind, ReplyMarkup, True},
 };
 use worker::{Error, Result};
 
@@ -17,9 +17,28 @@ pub fn message_text(message: &Message) -> Option<&str> {
 
 // turingram provides message and callback methods; the menu methods use its extension API.
 #[derive(Serialize)]
-#[serde(tag = "type", rename_all = "lowercase")]
+#[serde(tag = "type", rename_all = "snake_case")]
 enum MenuButton {
     Commands,
+    WebApp { text: &'static str, web_app: WebApp },
+}
+
+#[derive(Serialize)]
+struct WebApp {
+    url: String,
+}
+
+// The pinned turingram keyboard type only supports callback_data and url.
+#[derive(Serialize)]
+struct Notification {
+    chat_id: i64,
+    text: String,
+    reply_markup: serde_json::Value,
+}
+
+impl Method for Notification {
+    type Response = Message;
+    const NAME: &str = "sendMessage";
 }
 
 #[derive(Serialize)]
@@ -50,28 +69,88 @@ impl Method for SetMyCommands<'_> {
     const NAME: &str = "setMyCommands";
 }
 
+// Transport errors may include the request URL, which contains the bot token.
+fn telegram_error<T>(method: &str, error: ClientError<T>) -> Error {
+    Error::RustError(match error {
+        ClientError::Api { error_code, .. } => {
+            format!("Telegram {method} returned error {error_code}")
+        }
+        ClientError::Executor(_) => format!("Telegram {method} request or response failed"),
+    })
+}
+
 impl Api {
-    pub async fn telegram<M: Method + Send>(&self, method: M) -> Result<M::Response> {
-        let token = setting(self.env(), "TELEGRAM_BOT_TOKEN")?;
-        let client = Client::new(Executor::new(), token.trim());
-        client.execute(method).await.map_err(|err| {
-            // Transport errors may include the request URL, which contains the bot token.
-            let message = match err {
-                ClientError::Api { error_code, .. } => {
-                    format!("Telegram {} returned error {error_code}", M::NAME)
-                }
-                ClientError::Executor(_) => {
-                    format!("Telegram {} request or response failed", M::NAME)
-                }
-            };
-            Error::RustError(message)
+    fn reader_url(&self, message: Option<&str>) -> Result<String> {
+        let mut url =
+            url::Url::parse(&setting(self.env(), "TELEGRAM_WEBHOOK_URL")?)?.join("/app")?;
+        if let Some(id) = message {
+            url.query_pairs_mut().append_pair("message", id);
+        }
+        Ok(url.to_string())
+    }
+
+    pub async fn notify_with_reader(
+        &self,
+        chat_id: i64,
+        text: String,
+        id: &str,
+        actions: ReplyMarkup,
+    ) -> Result<()> {
+        let ReplyMarkup::InlineKeyboard { inline_keyboard } = actions;
+        let mut rows = vec![
+            serde_json::json!([{"text": "Read full message", "web_app": {"url": self.reader_url(Some(id))?}}]),
+        ];
+        for row in inline_keyboard {
+            rows.push(serde_json::to_value(row)?);
+        }
+        self.telegram(Notification {
+            chat_id,
+            text,
+            reply_markup: serde_json::json!({"inline_keyboard": rows}),
         })
+        .await?;
+        Ok(())
+    }
+    fn telegram_client(&self) -> Result<Client<Executor>> {
+        let token = setting(self.env(), "TELEGRAM_BOT_TOKEN")?;
+        Ok(Client::new(Executor::new(), token.trim()))
+    }
+
+    pub async fn telegram<M: Method + Send>(&self, method: M) -> Result<M::Response> {
+        self.telegram_client()?
+            .execute(method)
+            .await
+            .map_err(|e| telegram_error(M::NAME, e))
+    }
+
+    pub async fn edit_message(&self, edit: EditMessageText) -> Result<()> {
+        match self.telegram_client()?.execute(edit).await {
+            Ok(_) => Ok(()),
+            // On retry the body can already be visible while Gmail is still unread.
+            Err(ClientError::Api {
+                error_code: 400,
+                description,
+            }) if description.contains("message is not modified") => Ok(()),
+            Err(error) => Err(telegram_error(EditMessageText::NAME, error)),
+        }
     }
 
     pub async fn configure_menu(&self, chat_id: Option<i64>) -> Result<()> {
+        let chat_id = chat_id
+            .or_else(|| setting(self.env(), "TELEGRAM_CHAT_ID").ok()?.parse().ok())
+            .filter(|id| *id > 0);
         self.telegram(SetChatMenuButton {
             chat_id,
-            menu_button: MenuButton::Commands,
+            menu_button: if chat_id.is_some() {
+                MenuButton::WebApp {
+                    text: "Inbox",
+                    web_app: WebApp {
+                        url: self.reader_url(None)?,
+                    },
+                }
+            } else {
+                MenuButton::Commands
+            },
         })
         .await?;
         let commands = [
