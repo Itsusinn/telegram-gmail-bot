@@ -21,6 +21,7 @@ percent-encoding = "2"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+tl = "0.7.8"
 turingram = { git = "https://github.com/EAimTY/turingram", rev = "c947ca781d4895ad4e6e648e040b56fda7b0207f", features = ["worker-0_8"] }
 url = "2"
 web-sys = { version = "0.3", features = ["BlobPropertyBag"] }

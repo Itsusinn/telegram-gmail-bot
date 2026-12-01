@@ -8,7 +8,8 @@ use worker::{Date, Error, Result, Storage};
 
 use crate::{
     api::Api,
-    mail::{Mail, address, clip, summarise},
+    mail::{Mail, address, clip},
+    summary::NotificationText,
 };
 
 #[derive(Deserialize, Serialize, PartialEq)]
@@ -505,20 +506,22 @@ impl Bot<'_> {
             None
         };
         let event = mail.calendar(external.as_deref(), &body);
-        let mut text = format!(
-            "{}\n\nSummary:\n{}",
-            heading(mail),
-            clip(&summarise(&body), 2600)
+        let mut notification = NotificationText::new(
+            &format!("{}\n\nSummary:\n", heading(mail)),
+            &body,
+            mail.notification_html().as_deref(),
         );
         if let Some(event) = &event
             && !event.is_empty()
         {
-            text.push_str(&format!("\n\n📅 Calendar invite:\n{event}"));
+            notification
+                .text
+                .push_str(&format!("\n\n📅 Calendar invite:\n{event}"));
         }
         self.api
             .notify_with_reader(
                 self.chat,
-                clip(&text, 4096),
+                notification,
                 &mail.id,
                 actions(mail, event.is_some()),
             )

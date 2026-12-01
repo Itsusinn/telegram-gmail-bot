@@ -56,8 +56,40 @@ impl Part {
     fn offers(&self, mime: &str) -> bool {
         !self.is_attachment()
             && (self.mime_type.eq_ignore_ascii_case(mime)
-                || (self.mime_type.starts_with("multipart/")
+                || (self
+                    .mime_type
+                    .to_ascii_lowercase()
+                    .starts_with("multipart/")
                     && self.parts.iter().any(|p| p.offers(mime))))
+    }
+
+    fn ordered_parts(&self, prefer_html: bool) -> Vec<&Part> {
+        let mut parts: Vec<_> = self.parts.iter().collect();
+        if self.mime_type.eq_ignore_ascii_case("multipart/alternative") {
+            let preferred = if prefer_html {
+                "text/html"
+            } else {
+                "text/plain"
+            };
+            parts.sort_by_key(|p| !p.offers(preferred));
+        } else if self.mime_type.eq_ignore_ascii_case("multipart/related") {
+            let content_type = mailparse::parse_content_type(self.header("Content-Type"));
+            if let Some(start) = content_type.params.get("start") {
+                parts.sort_by_key(|p| p.header("Content-ID") != start);
+            }
+        }
+        parts
+    }
+
+    fn decode_text(&self, data: &str) -> Result<String, base64::DecodeError> {
+        let bytes = decode_bytes(data)?;
+        let content_type = mailparse::parse_content_type(self.header("Content-Type"));
+        let charset = content_type
+            .params
+            .get("charset")
+            .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()))
+            .unwrap_or(encoding_rs::UTF_8);
+        Ok(charset.decode(&bytes).0.into_owned())
     }
 
     fn reader_parts<'a>(
@@ -72,22 +104,8 @@ impl Part {
             }
             let mime = self.mime_type.to_ascii_lowercase();
             if mime.starts_with("multipart/") {
-                let mut parts: Vec<_> = self.parts.iter().collect();
-                if mime == "multipart/alternative" {
-                    let preferred = if prefer_html {
-                        "text/html"
-                    } else {
-                        "text/plain"
-                    };
-                    parts.sort_by_key(|p| !p.offers(preferred));
-                } else if mime == "multipart/related" {
-                    let content_type = mailparse::parse_content_type(self.header("Content-Type"));
-                    if let Some(start) = content_type.params.get("start") {
-                        parts.sort_by_key(|p| p.header("Content-ID") != start);
-                    }
-                }
                 let mut blocks = Vec::new();
-                for part in parts {
+                for part in self.ordered_parts(prefer_html) {
                     let contents = part.reader_parts(api, id, prefer_html).await?;
                     if !contents.is_empty() {
                         blocks.extend(contents);
@@ -113,22 +131,16 @@ impl Part {
             } else {
                 &self.body.data
             };
-            let bytes = decode_bytes(data)
+            let text = self
+                .decode_text(data)
                 .map_err(|_| worker::Error::RustError("Invalid Gmail body encoding".into()))?;
-            let content_type = mailparse::parse_content_type(self.header("Content-Type"));
-            let charset = content_type
-                .params
-                .get("charset")
-                .and_then(|label| encoding_rs::Encoding::for_label(label.as_bytes()))
-                .unwrap_or(encoding_rs::UTF_8);
-            let (text, _, _) = charset.decode(&bytes);
             if mime == "text/html" && prefer_html && !text.trim().is_empty() {
-                return Ok(vec![ReaderPart::Html(text.into_owned())]);
+                return Ok(vec![ReaderPart::Html(text)]);
             }
             let text = if mime == "text/html" {
                 plain_html(&text)
             } else {
-                text.into_owned()
+                text
             };
             Ok(if text.trim().is_empty() {
                 Vec::new()
@@ -368,6 +380,27 @@ impl Mail {
         }
         html_escape::decode_html_entities(&self.snippet).into_owned()
     }
+    pub fn notification_html(&self) -> Option<String> {
+        let mut part = &self.payload;
+        while !part.is_attachment()
+            && part
+                .mime_type
+                .to_ascii_lowercase()
+                .starts_with("multipart/")
+        {
+            part = part
+                .ordered_parts(true)
+                .into_iter()
+                .find(|p| p.offers("text/html") || p.offers("text/plain"))?;
+        }
+        if !part.is_attachment()
+            && part.mime_type.eq_ignore_ascii_case("text/html")
+            && !part.body.data.is_empty()
+        {
+            return part.decode_text(&part.body.data).ok();
+        }
+        None
+    }
     pub fn calendar_attachment(&self) -> Option<&str> {
         self.parts()
             .into_iter()
@@ -471,76 +504,6 @@ fn event_details(content: &str) -> String {
         details.push(value);
     }
     clip(&details.join("\n"), 700)
-}
-
-pub fn summarise(text: &str) -> String {
-    const KEYWORDS: &[&str] = &[
-        "please",
-        "need",
-        "request",
-        "confirm",
-        "deadline",
-        "meeting",
-        "important",
-        "action",
-        "update",
-        "summary",
-        "attachment",
-        "schedule",
-        "invoice",
-        "payment",
-        "review",
-        "approve",
-        "asap",
-        "urgent",
-        "follow-up",
-        "response",
-        "required",
-    ];
-    let clean = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    if clean.is_empty() {
-        return "(empty email)".to_owned();
-    }
-    if clean.split_whitespace().count() <= 300 {
-        return clean;
-    }
-    let sentences: Vec<_> = clean
-        .split_inclusive(['.', '!', '?', '。', '！', '？'])
-        .collect();
-    let mut ranked = Vec::new();
-    for (idx, sentence) in sentences.iter().enumerate() {
-        let lower = sentence.to_lowercase();
-        let words: HashSet<_> = lower.split_whitespace().collect();
-        let hits = KEYWORDS.iter().filter(|k| words.contains(**k)).count();
-        let middle = idx > sentences.len() * 15 / 100 && idx < sentences.len() * 85 / 100;
-        ranked.push((
-            hits * 15 + usize::from(middle) * 3 + usize::from(words.len() > 5) * 5,
-            idx,
-        ));
-    }
-    ranked.sort_by_key(|&(score, i)| (std::cmp::Reverse(score), i));
-    let mut budget = 300;
-    let mut picked = Vec::new();
-    for (_, i) in ranked {
-        let count = sentences[i].split_whitespace().count();
-        if count <= budget {
-            picked.push(i);
-            budget -= count;
-        }
-    }
-    if picked.is_empty() {
-        return clean
-            .split_whitespace()
-            .take(300)
-            .collect::<Vec<_>>()
-            .join(" ");
-    }
-    picked.sort_unstable();
-    picked
-        .iter()
-        .map(|&i| sentences[i].trim())
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 fn mime_message(to: &str, subject: &str, body: &str, extra: &[(&str, String)]) -> String {

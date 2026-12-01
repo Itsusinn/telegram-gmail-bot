@@ -510,6 +510,57 @@ test("Telegram text with an unmodeled formatting entity still reaches the comman
   assert.equal(f.queries[0].maxResults, "5");
 });
 
+test("notification links use visible labels and point to the right destination", async (t) => {
+  const f = await fixture(t);
+  const destination = "https://c.gle/" + "tracking-".repeat(36);
+  const body = [
+    "📨 请将本邮件视为正式通知。",
+    "自 2027 年 1 月 5 日起生效。Google Play Points <" + destination + ">。",
+    "<https://c.gle/first\r\nsecond> <" + destination + ">",
+    "如需帮助，请访问[帮助中心](" + destination + ")。另见 https://example.org/info，谢谢。",
+  ].join("\n");
+  f.messages.get("a").payload.parts = [{mimeType: "text/plain", body: {data: encoded(body)}}];
+  const node = (mimeType, body) => ({mimeType, body:{data:encoded(body)}});
+  const html = '<style>.unused{display:none}</style><p>📨 <a href="https://example.org/a?x=1&amp;y=2"><b>帮助</b>中心</a> 和 <a href="https://example.org/b">帮助中心</a></p>';
+  f.messages.get("c").payload.parts = [{mimeType:"multipart/alternative", parts:[node("text/plain","plain alternative"),node("text/html",html)]}];
+  const links = msg => msg.entities.map(e => {
+    assert.equal(e.type, "text_link");
+    return [msg.text.slice(e.offset,e.offset + e.length), e.url];
+  });
+  await f.tick();
+  f.scenario.history = "12";
+  await f.tick();
+  const msg = f.telegram.at(-1);
+  assert.deepEqual(msg.link_preview_options, {is_disabled:true});
+  assert.doesNotMatch(msg.text, /https?:|tracking|\[帮助中心\]/);
+  assert.deepEqual(links(msg), [
+    ["Google Play Points", destination], ["c.gle","https://c.gle/firstsecond"],
+    ["c.gle",destination], ["帮助中心",destination], ["example.org","https://example.org/info"],
+  ]);
+  assert.ok(f.messages.get("a").labelIds.includes("UNREAD"));
+  await f.tick();
+  assert.deepEqual(links(f.telegram.at(-1)), [
+    ["帮助中心","https://example.org/a?x=1&y=2"], ["帮助中心","https://example.org/b"],
+  ]);
+  await f.tap("show:a");
+  assert.ok(f.telegram.at(-1).text.includes(destination));
+});
+
+test("notification links remain within Telegram's visible UTF-16 text after clipping", async t => {
+  const f = await fixture(t);
+  const body = "😀".repeat(1297) + " [点击这里查看详情](https://example.org/details) https://example.org/later";
+  f.messages.get("a").payload.parts = [{mimeType:"text/plain",body:{data:encoded(body)}}];
+  await f.tick();
+  f.scenario.history = "12";
+  await f.tick();
+  const msg = f.telegram.at(-1);
+  assert.ok(msg.text.endsWith("…"));
+  assert.equal(msg.entities.length,1);
+  const [e] = msg.entities;
+  assert.equal(msg.text.slice(e.offset,e.offset+e.length),"点击这里");
+  assert.equal(e.url,"https://example.org/details");
+});
+
 test("a rejected notification is retried without marking the message read", async (t) => {
   const f = await fixture(t);
   await f.tick();

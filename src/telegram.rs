@@ -1,4 +1,5 @@
 use crate::api::{Api, setting};
+use crate::summary::NotificationText;
 use serde::Serialize;
 use turingram::{
     client::{Client, Error as ClientError, worker_0_8::Executor},
@@ -32,7 +33,9 @@ struct WebApp {
 #[derive(Serialize)]
 struct Notification {
     chat_id: i64,
-    text: String,
+    #[serde(flatten)]
+    message: NotificationText,
+    link_preview_options: serde_json::Value,
     reply_markup: serde_json::Value,
 }
 
@@ -92,7 +95,7 @@ impl Api {
     pub async fn notify_with_reader(
         &self,
         chat_id: i64,
-        text: String,
+        message: NotificationText,
         id: &str,
         actions: ReplyMarkup,
     ) -> Result<()> {
@@ -105,7 +108,8 @@ impl Api {
         }
         self.telegram(Notification {
             chat_id,
-            text,
+            message,
+            link_preview_options: serde_json::json!({"is_disabled": true}),
             reply_markup: serde_json::json!({"inline_keyboard": rows}),
         })
         .await?;

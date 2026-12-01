@@ -3,6 +3,7 @@ mod bot;
 mod mail;
 mod miniapp;
 mod setup;
+mod summary;
 mod sync;
 mod telegram;
 
